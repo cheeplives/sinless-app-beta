@@ -1436,6 +1436,14 @@ input.sh-unit-name::placeholder{color:var(--dim);font-weight:600}
 .sh-callout.lifestyle{border-color:var(--line);background:var(--panel-2);margin-top:10px}
 .sh-callout.warn{border-color:color-mix(in srgb,var(--amber) 45%,var(--line));background:var(--alert-warn-bg)}
 .sh-callout.info{border-color:var(--line);background:transparent;color:var(--dim)}
+/* Gifts waiting (static/gifts.js): one row per gift, words left, buttons right. Rows share the one box, divided by
+   hairlines. The text is --text, not the info callout's --dim, because each row asks for something. */
+.sh-callout.sh-gifts{margin:10px 0 0;padding:0 10px;color:var(--text)}
+.sh-gift-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:6px 0;
+  border-top:1px solid var(--line)}
+.sh-gift-row:first-child{border-top:0}
+.sh-gift-actions{display:flex;gap:8px;flex-wrap:wrap}
+.sh-gift-field{display:flex;align-items:center;gap:8px;margin:8px 0}
 /* The three foldable banners (Conditional Effects, Enhanced Senses, Under the
    Effects Of) stack directly on top of each other above the Overview cards, so
    their FOLDED height is the number that matters — three of them at the old

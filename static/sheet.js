@@ -1181,7 +1181,7 @@ let lastResalePct = DEFAULT_RESALE_PCT;
  *
  * The total stays editable, as it always was — this only moves where the
  * slider's default lands. */
-function promptDisposal(name, value, modsValue) {
+function promptDisposal(name, value, modsValue, { giftable = false } = {}) {
   return new Promise(resolve => {
     const total = Math.max(0, Math.round(+value || 0));
     // Clamped into the total: a caller that miscounts must not be able to make
@@ -1237,6 +1237,8 @@ function promptDisposal(name, value, modsValue) {
       el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-top:14px" },
         sellBtn,
         el("button", { class: "btn", onclick: () => done({ sold: false }) }, "Lost / discarded"),
+        // Gifts: static/gifts.js. Only items the sheet owns outright can go.
+        giftable ? el("button", { class: "btn", onclick: () => done({ gift: true }) }, "Give to a player") : null,
         el("button", { class: "btn ghost", onclick: () => done(null) }, "Cancel")));
     backdrop.append(modal);
     backdrop.addEventListener("click", e => { if (e.target === backdrop) done(null); });
@@ -1333,8 +1335,16 @@ function armorTrimValue(item, armorRow, baseCost, mult) {
  * array the row is backed by — the kit or play.purchases, both play's — so
  * parting with something is now just a splice. Returns true when it happened. */
 async function disposeOfItem({ category, arr, index, inPlay, name, value, modsValue }) {
-  const result = await promptDisposal(name, value, modsValue);
+  const result = await promptDisposal(name, value, modsValue,
+    { giftable: DISPOSABLE_CATEGORIES.includes(category) && typeof giveItem === "function" });
   if (!result) return false;
+  // A gift leaves the sheet without money and without Undo: once it is on its
+  // way, the way to get it back is the gift's own "Take it back" (gifts.js).
+  if (result.gift) {
+    if (!await giveItem({ category, arr, index, name })) return false;
+    await playChangedRecalc();
+    return true;
+  }
   const entry = deepCopyEntry(arr[index]);
   arr.splice(index, 1);
   logCash(`${result.sold ? "Sold" : "Lost"} ${name}`, result.sold ? result.amount : 0,
@@ -1908,6 +1918,8 @@ function renderSheet() {
   const head = sheetHeader();
   const bar = sheetStickyBar();
   root.append(head, bar);
+  // Gifts waiting for this player, or still out from this character (gifts.js).
+  if (typeof giftsNotice === "function") appendIf(root, giftsNotice(ro));
   // The tab strip's panel. There is exactly one, rebuilt per tab, so a fixed id
   // is safe and every tab button can point its aria-controls at it. No
   // tabindex: the panel always has focusable content of its own, and an empty
@@ -4538,6 +4550,17 @@ function openFilesModal() {
     },
   });
 
+  const giftInput = el("input", {
+    type: "file", accept: ".json,application/json", hidden: "1",
+    onchange: async e => {
+      const file = e.target.files[0];
+      e.target.value = "";
+      if (!file) return;
+      close();
+      await openGiftFile(file);
+    },
+  });
+
   const row = (btn, blurb) => el("div", { class: "sh-files-row" }, btn, el("p", { class: "hint" }, blurb));
 
   dlg = openSheetModal({
@@ -4575,7 +4598,14 @@ function openFilesModal() {
             + "and anything that has to be repaired or priced from a missing row is listed before it opens."),
           row(el("button", { class: "btn sh-mi-load", onclick: () => importMdInput.click() }, "Import Markdown"),
             "Rebuilds a character from a Markdown (Scabard) write-up. It opens in the character "
-            + "generator, not play, so you can check what came across before finalizing.")),
+            + "generator, not play, so you can check what came across before finalizing."),
+          row(el("button", { class: "btn sh-mi-load", disabled: CHAR.finalized ? null : "1",
+              onclick: () => giftInput.click() }, "Open a gift file"),
+            CHAR.finalized
+              ? `Adds an item another player gave you to ${CHAR.name || "this character"}. `
+                + "They make the file with Give to a player on the item's ✕."
+              : "Adds an item another player gave you. Available once the character is finalized: "
+                + "gifts go onto the play sheet.")),
         el("div", { class: "sh-files-group" },
           el("h4", {}, "Export"),
           row(exportJsonBtn,
@@ -4587,7 +4617,7 @@ function openFilesModal() {
                 + "for reading, not a full record: keep the JSON if you want a backup."
               : "A formatted play sheet for Scabard or another wiki. Available once the character "
                 + "is finalized — it reads the play sheet, which doesn't exist yet.")),
-        importInput, importMdInput,
+        importInput, importMdInput, giftInput,
       ];
     },
   });
@@ -11805,7 +11835,7 @@ function shGear(body) {
                                await playChangedRecalc();
                              } }))])
             : null),
-        el("td", {}, el("button", { class: "row-del", title: "Sell / remove weapon",
+        el("td", {}, el("button", { class: "row-del", title: "Sell, give or remove weapon",
           onclick: () => {
             // (#81) Fitted mods and mounted augments go with the gun, so their
             // money comes back with it — in full, not scaled by condition.
@@ -11963,7 +11993,7 @@ function shGear(body) {
             }
             await playChangedRecalc();
           } })),
-        el("td", {}, el("button", { class: "row-del", title: "Sell / remove armor",
+        el("td", {}, el("button", { class: "row-del", title: "Sell, give or remove armor",
           onclick: () => {
             // (#81) Armor already sold for its FULL price including trim
             // (CALC.armor.cost folds Quality/Style/Extras in), but the whole
@@ -12055,7 +12085,7 @@ function shGear(body) {
               setCarriedQty(g, e.target.checked ? owned : 0);
               await playChangedRecalc();
             } })]),
-      el("td", {}, el("button", { class: "row-del", title: "Sell / remove item",
+      el("td", {}, el("button", { class: "row-del", title: "Sell, give or remove item",
         onclick: () => {
           // (#81) Host gear (Power Armor, Arwin Goggles, homebrew with mounts)
           // can carry mounted augments; they leave with it, so their money
@@ -13607,7 +13637,7 @@ function shDecking(body) {
                   playChangedRecalc();
                 })),
         el("div", { class: "sh-unit-add" }, el("b", {}, "Mods"), modEditor)),
-      el("button", { class: "row-del", title: "Sell / remove deck",
+      el("button", { class: "row-del", title: "Sell, give or remove deck",
         onclick: async () => {
           const row = DATA.tables.decks.find(x => x.Name === d.name) || {};
           // (#81) Fitted deck mods refund in full; only the chassis is scaled.
@@ -13792,7 +13822,7 @@ function shDecking(body) {
         descriptionExpander(r.Description, `programs:${name}`)),
       el("span", { class: "sh-prog-actions" },
         upgradeCell, runCell, loadCell,
-        el("button", { class: "row-del", title: "Sell / remove program",
+        el("button", { class: "row-del", title: "Sell, give or remove program",
           onclick: async () => {
             const pr = DATA.tables.programs.find(x => x.Name === name) || {};
             if (!await disposeOfItem({ category, arr: progArr, index: progIndex, inPlay,
@@ -14939,7 +14969,7 @@ function shRigging(body) {
           isActive ? el("span", { class: "chip ok" }, "Active VCR")
             : counterBtn("Set active", () => { rg.active_rig = r.name; playChanged(); })),
         el("div", { class: "sh-unit-add" }, el("b", {}, "Mods"), modEditor)),
-      el("button", { class: "row-del", title: "Sell / remove VCR",
+      el("button", { class: "row-del", title: "Sell, give or remove VCR",
         onclick: async () => {
           const row = DATA.tables.rigs.find(x => x["Rig Type"] === r.name) || {};
           // (#81) Fitted rig mods refund in full; only the VCR itself is scaled.
@@ -15143,7 +15173,7 @@ function shRigging(body) {
           ? el("p", { class: "hint" }, "Nothing fitted — open Modify to add a weapon or mod.")
           : null);
 
-      const removeBtn = el("button", { class: "row-del", title: "Sell / remove unit",
+      const removeBtn = el("button", { class: "row-del", title: "Sell, give or remove unit",
         onclick: async () => {
           // The unit's own resale value uses the unit multiplier, not the
           // fitted-weapon `mult` (which is deliberately 1 in this scope).

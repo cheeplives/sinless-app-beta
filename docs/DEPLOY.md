@@ -159,6 +159,14 @@ git pull --ff-only        # or ./deploy.sh  (pull + php -l)
   who so far only used Chronicle) waits in the Admin panel and the signup alert
   says "Sinless access request". Approving or revoking here never touches Chronicle.
 
+- **Gifts (006):** players can give items to other members; the server holds a
+  gift until it is accepted. Run once after the pull:
+  ```bash
+  mysql -u YOUR_DB_USER -p YOUR_DB_NAME < db/migrations/006_gifts.sql
+  ```
+  Until it is run, Send gift fails and the item stays on the sheet; gift files
+  still work.
+
 ## Notes
 
 - **Deploying from beta:** the auth backend currently lives on

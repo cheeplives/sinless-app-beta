@@ -34,6 +34,25 @@ A finalized character opens as a play sheet.
   a dice roller, and the other things a scene needs.
 - Changes save to `localStorage` as you make them. There is no save button.
 
+### Gifts between players
+
+Any owned weapon, armor, gear, augment, deck, program, rig, drone or vehicle
+can be handed to another player. The item's ✕ opens the usual sell dialog,
+which also has **Give to a player**. A stack of gear can be split: give 5 of
+20 rounds and keep the rest.
+
+- **Signed in to a server:** pick the player. The item leaves your sheet and
+  waits on the server. The other player sees it above the tabs of whichever
+  of their characters they have open, and adds it there or declines it. You
+  can take back a gift that is still waiting or was declined.
+- **Without a server:** the item downloads as a gift file. The other player
+  opens it on their character from ☰ → Files → Open a gift file. Each file
+  can be opened once per character.
+
+A received item goes into play purchases, free of charge. Both sheets log a
+0 line in the Activity ledger. Homebrew items arrive by name, so the other
+player needs the same homebrew for their stats to show.
+
 ### Homebrew
 
 The homebrew editor adds or changes Augments, Weapons, Armor, Gear, Vehicles,

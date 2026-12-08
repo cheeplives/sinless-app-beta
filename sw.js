@@ -15,7 +15,7 @@
 
 // Bump RULES.APP_VERSION in static/rules.js alongside this — it stamps the
 // build into every character and export, and the two are meant to match.
-const CACHE_VERSION = "sinless-v391";
+const CACHE_VERSION = "sinless-v392";
 
 const PRECACHE = [
   "./",
@@ -32,6 +32,7 @@ const PRECACHE = [
   "static/homebrew.js",
   "static/app.js",
   "static/sheet.js",
+  "static/gifts.js",
   "static/md-import.js",
   "static/workspace.js",
   "static/auth-ui.js",

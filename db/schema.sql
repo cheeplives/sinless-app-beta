@@ -4,7 +4,7 @@
 --   mysql -u <user> -p <database> < db/schema.sql
 -- or paste into phpMyAdmin's SQL tab.
 --
--- Three tables: accounts (users), their characters, and one homebrew blob each.
+-- Accounts (users), their characters, homebrew, and the gifts they pass between them.
 -- Character/homebrew payloads are opaque JSON produced by the client engine —
 -- the server never interprets them, it only stores and serves them per user.
 
@@ -124,6 +124,29 @@ CREATE TABLE IF NOT EXISTS homebrew_subscriptions (
     REFERENCES users (id) ON DELETE CASCADE,
   CONSTRAINT fk_hbsub_pack FOREIGN KEY (pack_id)
     REFERENCES homebrew_packs (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------------------
+-- gifts — items one member gives to another (see db/migrations/006_gifts.sql).
+-- The row holds the item between the giver's sheet and the recipient's.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS gifts (
+  id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  from_user_id    BIGINT UNSIGNED NOT NULL,
+  to_user_id      BIGINT UNSIGNED NOT NULL,
+  from_slug       VARCHAR(80)  NOT NULL DEFAULT '',     -- the giving character's storage key
+  from_character  VARCHAR(191) NOT NULL DEFAULT '',     -- its street name, for display
+  category        VARCHAR(16)  NOT NULL,                -- weapons | armor | gear | augments | decks | ...
+  item_name       VARCHAR(191) NOT NULL DEFAULT '',
+  data            MEDIUMTEXT   NOT NULL,                -- the item entry JSON (opaque)
+  status          ENUM('pending','accepted','declined','returned') NOT NULL DEFAULT 'pending',
+  created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  resolved_at     DATETIME     NULL DEFAULT NULL,
+  PRIMARY KEY (id),
+  KEY idx_to (to_user_id, status),
+  KEY idx_from (from_user_id, status),
+  CONSTRAINT fk_gifts_from FOREIGN KEY (from_user_id) REFERENCES users (id) ON DELETE CASCADE,
+  CONSTRAINT fk_gifts_to   FOREIGN KEY (to_user_id)   REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ---------------------------------------------------------------------------
