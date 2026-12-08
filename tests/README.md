@@ -43,6 +43,8 @@ screenshots and a trace (open with `npx playwright show-trace <trace.zip>`).
   app, with the network off. (Playwright's WebKit blocks requests ahead of the
   service worker when emulating offline, so those two are skipped there; the
   real offline launch on an iPhone is still worth a manual check.)
+- **dice-sources**: on the die roller, tapping the bonus dice or the penalty
+  line lists where each die comes from, and the list fits on a phone.
 
 Fixtures are loaded from `docs/qa/fixtures/`. A new fixture there is picked up
 by the smoke and parity tests automatically.

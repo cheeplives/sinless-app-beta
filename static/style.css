@@ -1768,6 +1768,35 @@ tr.sh-modslots-row td{padding-top:0;padding-bottom:10px;border-bottom:1px solid 
 .sh-newtab-row{text-align:left;justify-content:flex-start}
 /* the standing wound penalty the roller has already taken off */
 .sh-roller-wound{font-family:var(--mono);font-size:12px;color:var(--bad);margin:-2px 0 8px}
+/* Tappable labels that open the list of where a roll's bonus or penalty dice
+   come from. Plain text with a dotted underline and a drawn chevron, so they
+   read as part of the row they label. */
+.sh-roller-why{background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer;
+  text-align:left;text-decoration:underline dotted;text-underline-offset:3px;
+  display:inline-flex;align-items:center;gap:6px}
+.sh-roller-why::after{content:"";width:5px;height:5px;flex:none;
+  border-right:1px solid currentColor;border-bottom:1px solid currentColor;transform:rotate(45deg) translateY(-2px)}
+.sh-roller-why.open::after{transform:rotate(-135deg) translate(-1px,-1px)}
+.sh-roller-why:focus-visible{outline:2px solid var(--manon);outline-offset:2px}
+.sh-roller-why.sh-roller-wound{display:flex;width:100%;justify-content:space-between;
+  font-family:var(--mono);font-size:12px;color:var(--bad)}
+.sh-roller-bonuslabel{font-size:12px;color:var(--dim)}
+.sh-roller-bonuslabel:hover,.sh-roller-bonuslabel.open{color:var(--text)}
+@media (pointer:coarse){ .sh-roller-why{min-height:32px} }
+/* The breakdown itself: one box, a hairline between sources, the total last.
+   It scrolls on its own if a roll has more sources than fit. */
+.sh-roller-sources{border:1px solid var(--line);border-radius:var(--radius);margin:-2px 0 8px;
+  font-size:12px;flex:0 1 auto;min-height:0;max-height:200px;overflow-y:auto;overscroll-behavior:contain}
+.sh-roller-src{display:flex;justify-content:space-between;align-items:baseline;gap:8px;
+  padding:5px 8px;border-top:1px solid var(--line-soft)}
+.sh-roller-src:first-child{border-top:0}
+.sh-roller-src-name{display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}
+.sh-roller-src-name .sub{font-size:12px;color:var(--dim)}
+.sh-roller-src b{font-family:var(--mono);color:var(--ok);flex:none}
+.sh-roller-src b.minus,.sh-roller-sources.penalty .sh-roller-src b{color:var(--bad)}
+.sh-roller-src.total{border-top:1px solid var(--line)}
+.sh-roller-src.total b{color:var(--strong)}
+.sh-roller-src-foot{padding:5px 8px;border-top:1px solid var(--line-soft);color:var(--dim)}
 /* what the roll actually cost, once it's thrown */
 .sh-roller-spent{font-family:var(--mono);font-size:12px;color:var(--amber);margin-bottom:6px}
 /* min-height:0 is what actually lets this shrink inside the flex column —

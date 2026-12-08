@@ -36,7 +36,7 @@ const BUNDLE = (typeof DATA_BUNDLE !== "undefined")
  * default fill claim this build made it: "unknown" is a fact worth keeping,
  * and a confidently wrong version is worse than none when you are working out
  * why an old file behaves oddly. */
-const APP_VERSION = "393";
+const APP_VERSION = "394";
 
 // ============================================================== game constants
 // The numeric knobs the engine reads; grouped by chargen step below.
@@ -3417,7 +3417,7 @@ function familiarState(character, data, magicType) {
  * Returns { skillName: dice }. Only drones currently feed this layer, so it
  * never double-counts the heritage/augment bonuses already folded into rank.
  */
-function droneSkillDice(character, data) {
+function droneSkillDice(character, data, sources = null) {
   const bonus = {};
   const deployed = deployedUnitKeys(character);
   const drones = character.drones || [];
@@ -3435,6 +3435,7 @@ function droneSkillDice(character, data) {
       for (const skill of Object.keys(SKILLS)) {
         if (aliasesFor(skill).some(a => new RegExp(`\\b${escape(a)}\\b`, "i").test(clause))) {
           bonus[skill] = (bonus[skill] || 0) + n;
+          if (sources) sources.push({ skill, label: unit.label || unit.name, kind: "Drone", dice: n });
         }
       }
     }
@@ -6324,11 +6325,16 @@ function calculate(character) {
   // Bonus skill dice from deployed drones (shown as "rank+Nd"), plus a
   // Synthetic's Specialization pool — a die on every skill in it rather than a
   // point in each.
-  const skillDice = droneSkillDice(character, data);
+  // Each die is also logged with what gave it, so the roller can say where a
+  // test's bonus dice come from when the player taps them.
+  const skillDiceFrom = [];
+  const skillDice = droneSkillDice(character, data, skillDiceFrom);
   if (heritage.specialization_pool) {
     for (const [name, [pool]] of Object.entries(SKILLS)) {
-      if (pool === heritage.specialization_pool)
+      if (pool === heritage.specialization_pool) {
         skillDice[name] = (skillDice[name] || 0) + 1;
+        skillDiceFrom.push({ skill: name, label: "Specialization pool", kind: "Heritage", dice: 1 });
+      }
     }
   }
   // Amp powers whose text is "bonus dice" (Eyes of the Raptor and siblings --
@@ -6338,6 +6344,9 @@ function calculate(character) {
   for (const [name, n] of Object.entries(gearSkills.diceBonus)) {
     if (n) skillDice[name] = (skillDice[name] || 0) + n;
   }
+  for (const src of gearSkills.sources)
+    if (src.dice && src.bonus)
+      skillDiceFrom.push({ skill: src.skill, label: src.label, kind: "Amp power", dice: src.bonus });
   // A switched-on sense belongs in this layer rather than in amp.skill_bonus:
   // it's a bonus die you have right now because you spent an action, exactly
   // like a deployed drone's, not a permanent part of the skill's rating. Off
@@ -6346,15 +6355,21 @@ function calculate(character) {
   for (const sense of senseToggles) {
     if (sense.active && sense.skill && sense.dice) {
       skillDice[sense.skill] = (skillDice[sense.skill] || 0) + sense.dice;
+      skillDiceFrom.push({ skill: sense.skill, label: sense.name, kind: "Sense", dice: sense.dice });
     }
   }
   // The adopted familiar's dice (#109) -- the same free-dice layer.
   const familiar = familiarState(character, data, magicType);
   for (const [name, n] of Object.entries(familiar.dice)) {
     skillDice[name] = (skillDice[name] || 0) + n;
+    if (n) skillDiceFrom.push({ skill: name, label: familiar.name, kind: "Familiar", dice: n });
   }
   for (const [name, dice] of Object.entries(skillDice)) {
-    if (skillScoring.skills[name]) skillScoring.skills[name].dice_bonus = dice;
+    if (!skillScoring.skills[name]) continue;
+    skillScoring.skills[name].dice_bonus = dice;
+    skillScoring.skills[name].dice_bonus_sources = skillDiceFrom
+      .filter(x => x.skill === name)
+      .map(({ label, kind, dice: d }) => ({ label, kind, dice: d }));
   }
 
   // Read straight off the character rather than off priced armor, so this stays

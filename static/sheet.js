@@ -165,7 +165,14 @@ function weaponRollSpec(name, type, accuracy, bonuses = [], reach = null) {
   const bwhy = [];
   if (s.dice_bonus) bwhy.push(`${skill} bonus dice +${s.dice_bonus}`);
   for (const b of bonuses) if (+b.dice) bwhy.push(`${b.label} +${b.dice}`);
-  return { skill, pool: s.pool, spec, locked, skillDice, acc, limitDice, bonus, why, bwhy };
+  // The same bonus dice, one entry each, for the roller's breakdown.
+  const bsrc = [...skillDiceSources(s, skill), ...bonusListSources(bonuses)];
+  return { skill, pool: s.pool, spec, locked, skillDice, acc, limitDice, bonus, why, bwhy, bsrc };
+}
+
+/* Aimed Fire turns Accuracy into bonus dice, so it joins the roll's sources. */
+function aimedSources(rs) {
+  return [...(rs.bsrc || []), { label: "Accuracy", kind: "Aimed Fire", dice: rs.acc || 0 }];
 }
 
 
@@ -2068,6 +2075,12 @@ const rollerD6 = () => 1 + Math.floor(Math.random() * 6);
 const rollerState = { open: false, count: 6, dice: [], bonus: 0, bonusDice: 0,
                       bonusAdded: 0, mode: "free", pool: "", spent: null, penalty: 0,
                       penaltyLabel: "Wound", queue: [], seq: null,
+                      // Where the dice came from, one entry per source:
+                      // [{ label, kind, dice }]. bonusSources covers the dice
+                      // the test came with (bonusDice); penaltySources every
+                      // penalty die in `penalty`, wounds included. `sourcesOpen`
+                      // is which breakdown the player has tapped open.
+                      bonusSources: [], penaltySources: [], sourcesOpen: null,
                       // What the CALLER already took before opening the roller
                       // (a program run settles MCP and Focus up front), as
                       // prose. Not a pool: it has already moved.
@@ -2128,6 +2141,58 @@ function woundPenalty() {
   return { raw, negated, doubled, dice, size: Math.abs(dice) };
 }
 
+/* The roller's breakdown of where its bonus and penalty dice come from. Each
+ * source is { label, kind, dice }: `label` is the thing (a drone's name, a
+ * firing mode), `kind` what sort of thing it is, `dice` a positive count. */
+
+/* Every die in `list` that has a count, plus a catch-all for any of `total` the
+ * list doesn't name, so the breakdown always adds up to what the roll carries. */
+function fillSources(list, total, restLabel) {
+  const out = (list || []).filter(x => x && +x.dice > 0)
+    .map(x => ({ label: x.label || restLabel, kind: x.kind || "", dice: +x.dice }));
+  const named = out.reduce((n, x) => n + x.dice, 0);
+  if (total > named) out.push({ label: restLabel, kind: "", dice: total - named });
+  return out;
+}
+
+/* A skill's free dice, by source (drone, familiar, amp power, sense, ...). The
+ * engine records them as it adds them up; see dice_bonus_sources in rules.js. */
+function skillDiceSources(s, skill = "") {
+  if (!s || !s.dice_bonus) return [];
+  return fillSources(s.dice_bonus_sources, s.dice_bonus,
+    skill ? `${skill} bonus dice` : "Skill bonus dice");
+}
+
+/* The `bonuses` list the weapon code passes around ({ label, dice }: a firing
+ * mode, Gun-Kata, a VCR) as sources. */
+function bonusListSources(bonuses) {
+  return (bonuses || []).filter(b => +b.dice > 0)
+    .map(b => ({ label: b.label, kind: b.kind || "Weapon", dice: +b.dice }));
+}
+
+/* "Heritage +2" lines from the engine's soak and dodge breakdowns as sources. */
+function sourceLines(lines, kind) {
+  return (lines || []).map(line => {
+    const m = /^(.*?)\s*\+(\d+)$/.exec(String(line));
+    return m ? { label: m[1], kind, dice: +m[2] } : null;
+  }).filter(Boolean);
+}
+
+/* The wound penalty as sources: one line per track, with the boxes behind it. */
+function woundPenaltySources() {
+  const w = woundPenalty();
+  if (!w.size) return [];
+  const play = CHAR.play || {};
+  const by = w.doubled ? `, doubled by ${(CALC.combat || {}).wound_penalty_doubled_by || "an augment"}` : "";
+  const out = [];
+  for (const [label, boxes] of [["Physical wounds", play.physical_damage || 0],
+                                ["Stun wounds", play.stun_damage || 0]]) {
+    const dice = Math.floor(boxes / 3) * (w.doubled ? 2 : 1);
+    if (dice) out.push({ label, kind: `${boxes} boxes marked${by}`, dice });
+  }
+  return fillSources(out, w.size, "Wounds");
+}
+
 /* Initiative as shown on the sheet: Focus-pool dice + Reaction ("12d+8"). */
 function sheetInitiative() {
   return CALC.initiative
@@ -2149,9 +2214,14 @@ function sheetInitiative() {
  * stale queue or somebody else's penalty label. */
 function openPoolRoller({ dice, bonus = 0, label, note, pool,
                           extraPenalty = 0, penaltyLabel = null, queue = null, seq = null,
-                          prepaid = null, onResult = null, capToPool = false }) {
+                          prepaid = null, onResult = null, capToPool = false,
+                          bonusSources = null, penaltySources = null }) {
   const wound = woundPenalty().size;
   const extra = Math.max(0, +extraPenalty || 0);
+  const builtIn = Math.max(0, Math.min(ROLLER_MAX_DICE, +bonus || 0));
+  // A test penalty the caller didn't itemise still gets a line, named after
+  // the label it came with ("Wound + Twin Fire" -> "Twin Fire").
+  const testLabel = String(penaltyLabel || "").replace(/^Wound\s*\+\s*/, "") || "Test penalty";
   Object.assign(rollerState, {
     open: true, mode: "pool", label: label || "", note: note || "",
     dice: [], bonus: 0, spent: null, bonusAdded: 0,
@@ -2166,8 +2236,12 @@ function openPoolRoller({ dice, bonus = 0, label, note, pool,
     onResult: typeof onResult === "function" ? onResult : null,
     // Skill dice in the count, bonus dice in the bonus row — the roller reads
     // the way the chip that opened it does.
-    bonusDice: Math.max(0, Math.min(ROLLER_MAX_DICE, +bonus || 0)),
+    bonusDice: builtIn,
     count: Math.max(0, Math.min(ROLLER_MAX_DICE, +dice || 0)),
+    bonusSources: fillSources(bonusSources, builtIn, "Bonus dice"),
+    penaltySources: [...woundPenaltySources(),
+                     ...fillSources(penaltySources, extra, testLabel)],
+    sourcesOpen: null,
     // A test rolled off a skill knows which pool it draws from; keep the last
     // choice when the caller doesn't say.
     pool: pool !== undefined ? (pool || "") : rollerState.pool,
@@ -2241,7 +2315,7 @@ function rollerSpendPool() {
  * from. Resolving it here, once, means every current and future no-pool
  * caller of `rollable()` gets this for free instead of having to remember
  * `pool: ""` for itself. */
-function rollable(node, { dice, bonus = 0, label, note, title, pool }) {
+function rollable(node, { dice, bonus = 0, label, note, title, pool, bonusSources = null }) {
   const total = Math.max(0, (+dice || 0) + (+bonus || 0));
   if (!total) return node;      // nothing to roll — leave it as plain text
   const resolvedPool = pool || "";
@@ -2251,7 +2325,7 @@ function rollable(node, { dice, bonus = 0, label, note, title, pool }) {
       + (resolvedPool ? ` · costs ${dice} ${resolvedPool}` : ""),
     onclick: e => {
       e.stopPropagation();
-      openPoolRoller({ dice, bonus, label, note, pool: resolvedPool });
+      openPoolRoller({ dice, bonus, label, note, pool: resolvedPool, bonusSources });
     },
   }, node);
 }
@@ -2286,6 +2360,70 @@ function rollerApply() {
   if (rollerState.onResult) rollerState.onResult(successes);
 }
 
+/* The tappable label over a breakdown: "bonus" or "penalty". A button rather
+ * than a tooltip so it works the same on a touch screen as with a mouse. */
+function rollerSourcesToggle(which, cls, text) {
+  const st = rollerState;
+  const open = st.sourcesOpen === which;
+  return el("button", {
+    type: "button", class: `sh-roller-why ${cls}` + (open ? " open" : ""),
+    "aria-expanded": open ? "true" : "false",
+    "aria-controls": `sh-roller-src-${which}`,
+    title: open ? "Hide where these dice come from" : "Show where these dice come from",
+    onclick: () => { st.sourcesOpen = open ? null : which; rollerRefresh(); },
+  }, text);
+}
+
+/* One breakdown list: a line per source, then the total line. */
+function rollerSourceList(which, rows, total, foot) {
+  const fmt = n => (n > 0 ? `+${n}` : `−${-n}`);
+  return el("div", { class: `sh-roller-sources ${which}`, id: `sh-roller-src-${which}` },
+    ...rows.map(r => el("div", { class: "sh-roller-src" },
+      el("span", { class: "sh-roller-src-name" }, r.label,
+        r.kind ? el("span", { class: "sub" }, r.kind) : null),
+      el("b", { class: r.dice < 0 ? "minus" : "" }, fmt(r.dice)))),
+    el("div", { class: "sh-roller-src total" },
+      el("span", { class: "sh-roller-src-name" }, total[0]),
+      el("b", {}, total[1])),
+    foot ? el("div", { class: "sh-roller-src-foot" }, foot) : null);
+}
+
+/* Where the free dice in the roll come from: the test's own sources, anything
+ * trimmed or added by hand, and what the penalty dice cancelled. */
+function rollerBonusBreakdown() {
+  const st = rollerState;
+  const eff = rollerEffective();
+  const rows = (st.bonusSources || []).map(x => ({ ...x }));
+  const named = rows.reduce((n, x) => n + x.dice, 0);
+  if (st.bonusDice < named)
+    rows.push({ label: "Taken off by hand", kind: "", dice: st.bonusDice - named });
+  else if (st.bonusDice > named)
+    rows.push({ label: "Bonus dice", kind: "", dice: st.bonusDice - named });
+  if (st.bonusAdded)
+    rows.push({ label: "Added by hand", kind: "This roll only", dice: st.bonusAdded });
+  if (eff.bonusLost)
+    rows.push({ label: "Cancelled by penalty dice", kind: "", dice: -eff.bonusLost });
+  return rollerSourceList("bonus", rows,
+    ["Bonus dice rolled", String(eff.bonus)], "Bonus dice cost no pool.");
+}
+
+/* Where the penalty dice come from, and what they took. Penalty dice cancel
+ * bonus dice first and only then come off the skill dice. */
+function rollerPenaltyBreakdown() {
+  const st = rollerState;
+  const eff = rollerEffective();
+  const rows = (st.penaltySources || []).map(x => ({ ...x, dice: -x.dice }));
+  const named = rows.reduce((n, x) => n - x.dice, 0);
+  if (eff.penalty > named)
+    rows.push({ label: st.penaltyLabel || "Penalty", kind: "", dice: named - eff.penalty });
+  const took = [];
+  if (eff.bonusLost) took.push(`${eff.bonusLost} bonus ${eff.bonusLost === 1 ? "die" : "dice"}`);
+  if (eff.limitLost) took.push(`${eff.limitLost} skill ${eff.limitLost === 1 ? "die" : "dice"}`);
+  return rollerSourceList("penalty", rows, ["Penalty dice", `−${eff.penalty}`],
+    "Penalty dice cancel bonus dice first, then skill dice."
+    + (took.length ? ` This roll loses ${took.join(" and ")}.` : ""));
+}
+
 function rollerOverlay() {
   const st = rollerState;
   const wrap = el("div", { id: "die-roller" });
@@ -2298,7 +2436,7 @@ function rollerOverlay() {
     onclick: () => {
       if (!st.open && st.mode !== "free") {
         Object.assign(st, { mode: "free", bonus: 0, bonusDice: 0, bonusAdded: 0,
-          dice: [], spent: null, capToPool: false });
+          dice: [], spent: null, capToPool: false, bonusSources: [] });
       }
       // Reopening by hand is a NEW roll, so a queued follow-up and any
       // test-specific penalty from the roll before it are dropped here along
@@ -2307,6 +2445,8 @@ function rollerOverlay() {
       if (!st.open) {
         st.penalty = woundPenalty().size;   // refresh: wounds change
         st.penaltyLabel = "Wound";
+        st.penaltySources = woundPenaltySources();
+        st.sourcesOpen = null;
         st.queue = [];
         st.seq = null;
       }
@@ -2460,11 +2600,15 @@ function rollerOverlay() {
     // Wounds come off before anything else is decided, so they're stated here
     // rather than left for the player to subtract (issue #30). Cancelling bonus
     // dice first is the combat sequence's own order.
-    if (eff.penalty)
-      panel.append(el("div", { class: "sh-roller-wound" },
+    // Tap it to see each penalty die's source (a wound track, Twin Fire, a
+    // missing VCR) under it.
+    if (eff.penalty) {
+      panel.append(rollerSourcesToggle("penalty", "sh-roller-wound",
         `${st.penaltyLabel || "Wound"} −${eff.penalty}d applied`
         + (eff.bonusLost ? ` · ${eff.bonusLost} bonus ${eff.bonusLost === 1 ? "die" : "dice"} cancelled` : "")
         + (eff.limitLost ? ` · ${eff.limitLost} off the limit` : "")));
+      if (st.sourcesOpen === "penalty") panel.append(rollerPenaltyBreakdown());
+    }
 
     // Bonus dice: thrown with the rest, but off the table's own ledger rather
     // than out of you — a firing mode, point-blank range, good light, a spirit
@@ -2489,12 +2633,16 @@ function rollerOverlay() {
       },
     }, label);
     panel.append(el("div", { class: "sh-roller-bonusrow" },
-      el("span", { class: "sub" }, "Bonus dice"),
+      // With dice in the row, the label opens the list of where they're from.
+      freeDice
+        ? rollerSourcesToggle("bonus", "sh-roller-bonuslabel", "Bonus dice")
+        : el("span", { class: "sub" }, "Bonus dice"),
       bonusStep(-1, "–", "One fewer free die"),
       el("span", { class: "sh-roller-bonuscount" }, String(freeDice)),
       bonusStep(1, "+", "One more die that costs no pool, for this roll only"),
       el("span", { class: "sub" },
         st.bonusAdded ? `${st.bonusAdded} added this roll` : "no pool cost")));
+    if (freeDice && st.sourcesOpen === "bonus") panel.append(rollerBonusBreakdown());
   }
 
   if (st.dice.length) {
@@ -2778,6 +2926,7 @@ function conditionCard() {
         title: "Roll to soak — Brawn pool dice, plus any passive soak dice",
         onclick: () => openPoolRoller({ dice: 0, bonus: CALC.combat.soak_bonus || 0,
           pool: "Brawn", label: "Soak", capToPool: true,
+          bonusSources: sourceLines(CALC.combat.soak_sources, "Soak dice"),
           note: (CALC.combat.soak_bonus ? `${CALC.combat.soak_bonus} passive soak dice — ` : "")
             + "dial in the Brawn you're spending" }) }, "⚄ Soak"),
       el("span", { class: "sub", style: "align-self:center" },
@@ -2825,6 +2974,8 @@ function dodgeCard() {
   const dodgeFree = (c.dodge_bonus || 0) + dodgeTracked;
   const dodgeRoll = () => openPoolRoller({ dice: 0, bonus: dodgeFree, pool: "Finesse",
     label: "Dodge", capToPool: true,
+    bonusSources: [...sourceLines(c.dodge_sources, "Dodge dice"),
+      { label: "Dodge dice tracked by hand", kind: "", dice: dodgeTracked }],
     note: (dodgeFree ? `${dodgeFree} dodge dice free — ` : "")
       + "dial in the Finesse you're spending" });
   // Cover and drone riders are the ★-worthy ones: they change how hard you are
@@ -5332,7 +5483,8 @@ function gunneryRollSpec(accuracy, bonuses = []) {
   if (acc) why.push(`+ Accuracy ${acc} = ${limitDice} limit dice`);
   const bwhy = [];
   for (const b of bonuses) if (+b.dice) bwhy.push(`${b.label} +${b.dice}`);
-  return { skill: "Gunnery", pool: s.pool, locked, skillDice, acc, limitDice, bonus, why, bwhy };
+  return { skill: "Gunnery", pool: s.pool, locked, skillDice, acc, limitDice, bonus, why, bwhy,
+           bsrc: bonusListSources(bonuses) };
 }
 
 /* Maneuvering a drone/vehicle (issue #89): Drive or Fly, chosen off the unit's
@@ -5359,6 +5511,10 @@ function maneuverRollSpec(table, u) {
   return {
     skill, pool: s.pool || "Focus", skillDice, handling, dice: skillDice + handling,
     penalty: (noVcr ? 4 : 0) + (notHotseat ? 2 : 0), penaltyBits,
+    penaltySources: [
+      noVcr ? { label: "No VCR", kind: "Rigging", dice: 4 } : null,
+      notHotseat ? { label: "Not in the hotseat", kind: "Rigging", dice: 2 } : null,
+    ].filter(Boolean),
   };
 }
 
@@ -5384,6 +5540,7 @@ function maneuverButton(table, u) {
         note: `${spec.skill}: ${spec.skillDice} skill + ${spec.handling} Handling`
           + (spec.penalty ? ` · −${spec.penalty}d (${spec.penaltyBits.join(", ")})` : ""),
         extraPenalty: spec.penalty,
+        penaltySources: spec.penaltySources,
         penaltyLabel: spec.penaltyBits.length
           ? [woundPenalty().size > 0 ? "Wound" : null, ...spec.penaltyBits].filter(Boolean).join(" + ")
           : null,
@@ -5490,7 +5647,7 @@ function unitGunControls(table, unit, wi, wn, wr, isEnergy, ammoMods = null,
           if (!spendActionUnits("Rigging", mode === "FA" ? 2 : 1, `Firing ${mode} (${wn})`)) return;
           if (rollable)
             openPoolRoller({ dice: rollSpec.limitDice, bonus: rollSpec.bonus,
-              pool: rollSpec.pool, label: wn,
+              pool: rollSpec.pool, label: wn, bonusSources: rollSpec.bsrc,
               // rollSpec.bwhy already names every bonus in play (the mode and,
               // when jacked in, the VCR), so the note attributes the dice
               // instead of crediting the whole bonus to the firing mode.
@@ -5791,6 +5948,7 @@ function energyFireButtons({ label, rollSpec, mode, per, max, cur, applyHeat,
         label, cur: cur(), per, max, spendAction: spendFire,
         openRoll: () => {
           openPoolRoller({ dice: rollSpec.limitDice, bonus: rollSpec.bonus, pool: rollSpec.pool, label,
+            bonusSources: rollSpec.bsrc,
             note: `${rollSpec.skill}: ${rollSpec.skillDice} skill`
               + (rollSpec.acc ? ` + ${rollSpec.acc} Accuracy` : "")
               + (rollSpec.bonus ? ` + ${rollSpec.bonus} bonus${mode ? ` (${mode})` : ""}` : "") });
@@ -5808,7 +5966,7 @@ function energyFireButtons({ label, rollSpec, mode, per, max, cur, applyHeat,
         label, cur: cur(), per, max, spendAction: spendAimed,
         openRoll: () => {
           openPoolRoller({ dice: rollSpec.skillDice, bonus: rollSpec.bonus + rollSpec.acc,
-            pool: rollSpec.pool, label,
+            pool: rollSpec.pool, label, bonusSources: aimedSources(rollSpec),
             note: `${rollSpec.skill}: ${rollSpec.skillDice} skill`
               + (rollSpec.bonus ? ` + ${rollSpec.bonus} bonus${mode ? ` (${mode})` : ""}` : "")
               + (rollSpec.acc ? ` + ${rollSpec.acc} Accuracy (aimed — bonus, not limit)` : "") });
@@ -5868,7 +6026,7 @@ function attackButton(label, rs, opts = {}) {
           setCarriedQty(w, carried - 1);
         }
         openPoolRoller({ dice: rs.limitDice, bonus: rs.bonus,
-          pool: rs.pool, label,
+          pool: rs.pool, label, bonusSources: rs.bsrc,
           note: opts.note
             || `${rs.skill}: ${rs.skillDice} skill`
                + (rs.acc ? ` + ${rs.acc} Accuracy` : "")
@@ -5909,7 +6067,7 @@ function aimedFireButton(rollSpec, fireLabel, mode, resource, kind = null, calcR
       // the weapon, so an unsteady gun is exactly what this button is for.
       if (!spendActionUnits(kind, 2, `Aimed Fire with ${fireLabel}`)) return;
       openPoolRoller({ dice: rollSpec.skillDice, bonus: rollSpec.bonus + rollSpec.acc,
-        pool: rollSpec.pool, label: fireLabel,
+        pool: rollSpec.pool, label: fireLabel, bonusSources: aimedSources(rollSpec),
         note: `${rollSpec.skill}: ${rollSpec.skillDice} skill`
           + (rollSpec.bonus ? ` + ${rollSpec.bonus} bonus (${mode})` : "")
           + (rollSpec.acc ? ` + ${rollSpec.acc} Accuracy (aimed — bonus, not limit)` : "") });
@@ -5967,7 +6125,9 @@ function twinFireRollSpec(h, i) {
   return {
     dice: rs.limitDice, bonus: rs.bonus, pool: rs.pool,
     label: `Twin Fire: ${h.name}`,
+    bonusSources: rs.bsrc,
     extraPenalty: TWIN_FIRE_PENALTY,
+    penaltySources: [{ label: "Twin Fire", kind: "Firing two guns at once", dice: TWIN_FIRE_PENALTY }],
     penaltyLabel: wounded ? "Wound + Twin Fire" : "Twin Fire",
     seq: { i, n: 2 },
     note: `${rs.skill}: ${rs.skillDice} skill`
@@ -6164,7 +6324,7 @@ function firingModeControls(w, r, calcRow, modes, mode, kataOffered = false, rol
         // so it spends the rounds and opens the roll in one press.
         if (rollable)
           openPoolRoller({ dice: rollSpec.limitDice, bonus: rollSpec.bonus,
-            pool: rollSpec.pool, label: fireLabel,
+            pool: rollSpec.pool, label: fireLabel, bonusSources: rollSpec.bsrc,
             note: `${rollSpec.skill}: ${rollSpec.skillDice} skill`
               + (rollSpec.acc ? ` + ${rollSpec.acc} Accuracy` : "")
               + (rollSpec.bonus ? ` + ${rollSpec.bonus} bonus (${mode})` : "") });
@@ -6243,7 +6403,7 @@ function weaponSkillDice(name, type, accuracy, bonuses = [], reach = null) {
     el("b", { class: "wpn-dice" }, ")")),
     // Weapon name alone in the header — it's a panel title, and the skill
     // that made the number is one line down in the hint.
-    { dice: limitDice, bonus, label: name, pool: rs.pool,
+    { dice: limitDice, bonus, label: name, pool: rs.pool, bonusSources: rs.bsrc,
       note: `${skill}: ${rs.skillDice} skill`
         + (rs.acc ? ` + ${rs.acc} Accuracy` : "")
         + (bonus ? ` + ${bonus} bonus` : ""),
@@ -8193,6 +8353,10 @@ function openCastingRoller(name, force, choice, entry) {
   openPoolRoller({
     dice: sk.final, bonus: (sk.dice_bonus || 0) + ley, pool: sk.pool,
     label: `Cast ${name} (F${force})`,
+    bonusSources: [...skillDiceSources(sk, choice.skill),
+      { label: "Ley Line", kind: "Casting site", dice: ley }],
+    penaltySources: [{ label: "Void Line", kind: "Casting site", dice: voidD },
+      { label: "Gear ZR", kind: "Zoetic Rating of what you carry", dice: zr }],
     note: `${sk.final} ${choice.skill}`
       + (sk.dice_bonus ? ` + ${sk.dice_bonus} skill bonus` : "")
       + (ley ? ` + ${ley} Ley Line` : "")
@@ -8294,6 +8458,8 @@ function drainSoakButtons(s) {
     title: `Soak Drain with Channeling${fet.bonus ? ` — includes ${fet.best.name} +${fet.bonus}d` : ""}`,
     onclick: () => openPoolRoller({
       dice: ch.final, bonus: chBonus, pool: ch.pool || "Resolve", capToPool: true,
+      bonusSources: [...skillDiceSources(ch, "Channeling"),
+        { label: fet.bonus ? fet.best.name : "", kind: "Fetish", dice: fet.bonus }],
       label: `Drain soak — Channeling (${s.name} F${s.force})`,
       note: `${ch.final} Channeling`
         + (ch.dice_bonus ? ` + ${ch.dice_bonus} skill bonus` : "")
@@ -9619,15 +9785,18 @@ function skillTableRow(name, dim = false, editable = false, bareName = false) {
         ? el("span", {},
             rollable(el("b", {}, String(s.final - 1)),
               { dice: s.final - 1, bonus: s.dice_bonus || 0, pool: s.pool,
+                bonusSources: skillDiceSources(s, name),
                 label: `${name} (outside ${(spec && spec.text) || "specialty"})`,
                 note: `${s.final - 1} skill${s.dice_bonus ? ` + ${s.dice_bonus} bonus` : ""}` }),
             el("b", {}, " / "),
             rollable(el("b", {}, String(s.final + 1)),
               { dice: s.final + 1, bonus: s.dice_bonus || 0, pool: s.pool,
+                bonusSources: skillDiceSources(s, name),
                 label: `${name}${(spec && spec.text) ? ` (${spec.text})` : ""}`,
                 note: `${s.final + 1} skill${s.dice_bonus ? ` + ${s.dice_bonus} bonus` : ""}` }))
         : rollable(el("b", {}, rating),
             { dice: s.final, bonus: s.dice_bonus || 0, label: name, pool: s.pool,
+              bonusSources: skillDiceSources(s, name),
               note: `${s.final} skill${s.dice_bonus ? ` + ${s.dice_bonus} bonus` : ""}` }),
       s.soft ? el("span", { class: "sub" }, ` (soft)`) : null,
       s.dice_bonus ? el("span", { class: "skill-dice" }, `+${s.dice_bonus}d`) : null));
@@ -13474,6 +13643,8 @@ function runProgram(name, row) {
   openPoolRoller({
     dice: paid, bonus: spec.bonusDice, pool: "",
     label: `Run ${name}`,
+    bonusSources: skillDiceSources((CALC.skills || {})[spec.skill], spec.skill),
+    penaltySources: [{ label: "No Nerve Rig", kind: "Decking", dice: nerveRigPenalty }],
     note: `${spec.skill}: ${spec.skillDice} skill + ${spec.rating} rating`
       + (spec.bonusDice ? ` + ${spec.bonusDice} bonus` : "")
       + (paidBits.length ? ` · paid ${paidBits.join(" + ")}` : " · nothing to pay with")
