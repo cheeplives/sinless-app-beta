@@ -135,13 +135,18 @@ Then in a browser at `https://www.discreteinfinity.com/sinless/`:
 
 ```sh
 cd ~/public_html/sinless
-git pull --ff-only        # or ./deploy.sh  (pull + php -l)
+git pull --ff-only        # or ./deploy.sh  (pull + php -l + migrations)
 ```
 
 - `config.php` is untouched (gitignored).
 - App JS/CSS is served **network-first**, so browsers pick up changes on the next
   load. Bump `CACHE_VERSION` in `sw.js` when you want **offline** PWA clients
   force-refreshed (already the project habit).
+- `./deploy.sh` applies any `db/migrations/*.sql` the database hasn't had yet
+  (`tools/migrate.php`, which records them in a `schema_migrations` table).
+  `php tools/migrate.php --status` lists them. The first run recognises 003 to
+  006 if they were already run by hand and only records them. The manual
+  commands below are what it does for you.
 - If a future change ships a new `db/migrations/*.sql`, run it **once** after the
   pull, e.g. the homebrew-packs change:
   ```bash
@@ -164,8 +169,8 @@ git pull --ff-only        # or ./deploy.sh  (pull + php -l)
   ```bash
   mysql -u YOUR_DB_USER -p YOUR_DB_NAME < db/migrations/006_gifts.sql
   ```
-  Until it is run, Send gift fails and the item stays on the sheet; gift files
-  still work.
+  Until it is run, Send gift says the server isn't set up for gifts yet and the
+  item stays on the sheet; gift files still work.
 
 ## Notes
 

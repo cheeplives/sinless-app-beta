@@ -138,3 +138,23 @@ test("signed in, a gift waiting for you can be added to the open character", asy
   expect(await page.evaluate(() => CHAR.play.cash_log[0])).toEqual({ label: "Received Katana from Dana", delta: 0 });
   expectNoErrors(errors);
 });
+
+test("signed in, a server without the gifts table says so and keeps the item", async ({ page }) => {
+  const errors = watchErrors(page);
+  await signedIn(page, { incoming: [], outgoing: [] });
+  // Registered last, so it answers the send ahead of the fake server above.
+  await page.route("**/api/gifts.php", route => route.request().method() === "POST"
+    ? route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "gifts_not_set_up" }) })
+    : route.fallback());
+  await gearTab(page);
+  await domClick(removeBtn(page, "Katana"));
+  await domClick(page.getByRole("button", { name: "Give to a player" }));
+  const dlg = page.locator(".mount-modal", { hasText: "Give Katana" });
+  await dlg.getByLabel("Give to").selectOption({ label: "Dana" });
+  await domClick(dlg.getByRole("button", { name: "Send gift" }));
+  await expect(dlg.getByRole("alert")).toContainText("isn't set up for gifts yet");
+  await expect(dlg.getByRole("alert")).toContainText("006_gifts.sql");
+  expect(await page.evaluate(() => allWeapons().map(w => w.name))).toContain("Katana");
+  // The 503 is the expected answer here, not a page error.
+  expectNoErrors(errors.filter(e => !e.includes("503")));
+});
