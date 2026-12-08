@@ -289,6 +289,36 @@ async function unsubscribePack(id) {
   catch { return false; }
 }
 
+/* ---- gifts (member to member; see api/gifts.php) ------------------------- *
+ * Each resolves to null when there is no server to ask (signed out, offline),
+ * so a caller can tell "nothing to show" from "couldn't check". */
+async function listGifts() {
+  if (!enabled() || !csrf) return null;
+  try { const r = await api("GET", "gifts.php"); return r.ok ? await r.json() : null; }
+  catch { return null; }
+}
+async function listMembers() {
+  if (!enabled() || !csrf) return null;
+  try { const r = await api("GET", "gifts.php?members=1"); return r.ok ? ((await r.json()).members || []) : null; }
+  catch { return null; }
+}
+/* body: {to_user_id, from_slug, from_character, category, name, data}. */
+async function sendGift(body) {
+  if (!enabled() || !csrf) return null;
+  try { const r = await api("POST", "gifts.php", body); return r.ok ? await r.json() : null; }
+  catch { return null; }
+}
+/* action: accept | decline | take_back. A 409 means the gift already moved on
+ * (accepted elsewhere, taken back): resolves to { gone: true }. */
+async function moveGift(id, action) {
+  if (!enabled() || !csrf) return null;
+  try {
+    const r = await api("POST", "gifts.php?id=" + encodeURIComponent(id), { action });
+    if (r.status === 409) return { gone: true };
+    return r.ok ? await r.json() : null;
+  } catch { return null; }
+}
+
 /* ---- sign out ------------------------------------------------------------ */
 async function signOut() {
   const prefix = userPrefix();
@@ -309,6 +339,7 @@ return {
   isPublic, setVisibility, listShared, fetchShared,
   listMyPacks, createPack, savePack, deletePack, setPackVisibility,
   listPublicPacks, fetchPublicPack, listSubs, subscribePack, unsubscribePack,
+  listGifts, listMembers, sendGift, moveGift,
   userPrefix, enabled, isAdmin, api,
   get mode() { return mode; },
   get user() { return user; },

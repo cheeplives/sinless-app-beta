@@ -35,6 +35,9 @@ screenshots and a trace (open with `npx playwright show-trace <trace.zip>`).
 - **kit**: the shared UI kit (`static/kit.js`, the same file as Campaign
   Chronicle's): the ☰ menu opens on screen and closes on Escape and on a click
   elsewhere, and a `title` given to `el()` is a kit tooltip that shows on hover.
+- **gifts**: giving an item as a gift file takes it off the sheet and the
+  file adds it back once; signed in (API answered in the test), part of a
+  gear stack goes to another member and a waiting gift can be added.
 - **offline**: in every engine the service worker installs and caches every
   file it lists. In Chromium and Firefox it also serves them, and reopens the
   app, with the network off. (Playwright's WebKit blocks requests ahead of the
