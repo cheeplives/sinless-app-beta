@@ -28,6 +28,10 @@ $user = require_approved();
 $uid  = (int) $user['id'];
 $method = $_SERVER['REQUEST_METHOD'];
 
+// Without migration 006 every query below would throw and come back as a bare
+// 500, which the app can only read as "no connection". Say what's wrong.
+if (!db()->query("SHOW TABLES LIKE 'gifts'")->fetchColumn()) json_error(503, 'gifts_not_set_up');
+
 // The play sheet's own item lists (sheet.js DISPOSABLE_CATEGORIES). Spells and
 // powers are learned, not carried, so they can't be handed over.
 const GIFT_CATEGORIES = ['weapons', 'armor', 'gear', 'augments', 'decks', 'programs', 'rigs', 'drones', 'vehicles'];

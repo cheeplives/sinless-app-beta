@@ -42,6 +42,21 @@ function giftEntryLabel(entry, fallback) {
 
 /* ------------------------------------------------------------ giving */
 
+/* Why Send gift failed, in words. `res` is SYNC.sendGift's answer. */
+function giftSendError(res) {
+  if (!res) return "Couldn't reach the server. Check your connection and try again.";
+  switch (res.error) {
+    case "gifts_not_set_up":
+      return "This server isn't set up for gifts yet: its admin needs to run db/migrations/006_gifts.sql. "
+        + "Save as a gift file works in the meantime.";
+    case "no_such_member": return "That player can't receive gifts any more.";
+    case "payload_too_large": return "This item is too large to send. Save it as a gift file instead.";
+    case "bad_csrf": case "not_authenticated":
+      return "Your sign-in has expired. Reload the page, sign in, and try again.";
+    default: return `The server turned the gift down (${res.error}). Try again, or save it as a gift file.`;
+  }
+}
+
 /* The "Give to a player" half of disposeOfItem. Resolves true when the item
  * left this sheet. `arr[index]` is the entry being given. */
 function giveItem({ category, arr, index, name }) {
@@ -86,7 +101,7 @@ function giveItem({ category, arr, index, name }) {
         category, name: giftEntryLabel(preview, name), data: preview });
       sending = false;
       if (!res || !res.ok) {
-        error = "The gift didn't go through. Check your connection and try again. Nothing has left your sheet.";
+        error = giftSendError(res) + " Nothing has left your sheet.";
         dlg.refresh();
         return;
       }

@@ -302,11 +302,16 @@ async function listMembers() {
   try { const r = await api("GET", "gifts.php?members=1"); return r.ok ? ((await r.json()).members || []) : null; }
   catch { return null; }
 }
-/* body: {to_user_id, from_slug, from_character, category, name, data}. */
+/* body: {to_user_id, from_slug, from_character, category, name, data}.
+ * Resolves to the server's answer, { error: <code> } when the server refused
+ * it, or null when it couldn't be reached. */
 async function sendGift(body) {
   if (!enabled() || !csrf) return null;
-  try { const r = await api("POST", "gifts.php", body); return r.ok ? await r.json() : null; }
-  catch { return null; }
+  let r;
+  try { r = await api("POST", "gifts.php", body); } catch { return null; }
+  if (r.ok) return await r.json().catch(() => ({ error: "bad_response" }));
+  const j = await r.json().catch(() => ({}));
+  return { error: j.error || "http_" + r.status };
 }
 /* action: accept | decline | take_back. A 409 means the gift already moved on
  * (accepted elsewhere, taken back): resolves to { gone: true }. */
