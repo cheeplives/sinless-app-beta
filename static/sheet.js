@@ -2593,7 +2593,8 @@ function rollerOverlay() {
     panel.append(el("div", { class: "sh-roller-poolrow" }, sel,
       el("span", { class: "sub" + (!st.pool && st.prepaid ? " sh-roller-prepaid" : "") },
         st.pool
-          ? `−${eff.limit}d on roll${eff.bonus ? ` (${eff.bonus} bonus free)` : ""}`
+          // A cost, not a penalty: said as one, so it can't be read as −3d.
+          ? `Costs ${eff.limit} ${st.pool}${eff.bonus ? `, ${eff.bonus} bonus ${eff.bonus === 1 ? "die" : "dice"} free` : ""}`
             + (Number.isFinite(poolCap) ? ` · up to ${poolCap} — ${st.pool} left this round` : "")
           : st.prepaid ? `already paid: ${st.prepaid}`
           : "no pool spent")));
