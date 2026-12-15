@@ -2475,3 +2475,14 @@ body.sheet-readonly .sh-readonly-banner .btn{pointer-events:auto;opacity:1}
 .sh-plan-table tr.sh-plan-group th{padding-top:14px;color:var(--manon);font-family:var(--disp);font-size:13px}
 .sh-loadout-sum b{font-family:var(--body)}
 .sh-plan-sum .sub{color:var(--dim);font-size:12px}
+
+/* Pool switcher above the attributes: the header pool tiles' show-skills
+   switch, repeated beside the list it opens. Each pool's colour is a thin top
+   rule and its label, never a fill; the open one gets the accent edge. */
+.sh-pool-switch{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.sh-pool-switch-btn{flex:1 1 0;min-width:72px;border-top:2px solid var(--pc)}
+.sh-pool-switch-btn.brawn{--pc:var(--pool-brawn)}
+.sh-pool-switch-btn.finesse{--pc:var(--pool-finesse)}
+.sh-pool-switch-btn.focus{--pc:var(--pool-focus)}
+.sh-pool-switch-btn.resolve{--pc:var(--pool-resolve)}
+.sh-pool-switch-btn[aria-pressed="true"]{border-color:var(--manon);border-top-color:var(--pc);font-weight:600}

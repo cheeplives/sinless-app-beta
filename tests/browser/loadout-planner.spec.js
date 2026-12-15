@@ -38,6 +38,9 @@ test("Overview splits the loadout into Ready and Packed, naming what stayed home
   await expect(packed.locator(".sh-packed-left"))
     .toHaveText("Left behind: Ares TAG-1 Taser · Tactical Plate · Bliss.");
   await expect(card.locator(".sh-loadout-ready")).toContainText("Heavy leathers");
+  // Conceal is stated once, in the header line, not again in the Ready column.
+  await expect(card.locator(".sh-loadout-sum")).toContainText("Conceal");
+  await expect(card.locator(".sh-conceal")).toHaveCount(0);
   expect(await stored(page)).toEqual({ taser: false, plate: false, leathers: true, biogel: 3 });
   expectNoErrors(errors);
 });
