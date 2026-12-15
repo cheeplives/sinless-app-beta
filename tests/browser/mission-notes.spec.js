@@ -76,3 +76,24 @@ test("Time passes saves a note typed beside a mission", async ({ page }) => {
   await expect(page.locator(".sh-cal-entry").first().locator("details")).toHaveCount(1);
   expectNoErrors(errors);
 });
+
+test("a logged month exports on its own as Markdown, notes under their missions", async ({ page }) => {
+  const errors = watchErrors(page);
+  const c = fixture("kitchen-sink-final");
+  const month = { ...oldMonth(), sector_actions: "Bribed the harbourmaster",
+    mission_notes: { "Dockside heist": "Fence shorted us.\nOwe Rico a favour." } };
+  c.play.calendar = { start: { month: 1, year: 2080 }, months_elapsed: 1, entries: [month] };
+  await openNotes(page, c);
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    domClick(page.locator(".sh-cal-entry").first().locator("button", { hasText: "Export" })),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/-January-2080\.md$/);
+  const md = require("fs").readFileSync(await download.path(), "utf8");
+  expect(md).toMatch(/^# January 2080: /);
+  expect(md).toContain("## Missions");
+  expect(md).toMatch(/- \*\*Dockside heist\*\* \(.*500\)\n  Fence shorted us\.  \n  Owe Rico a favour\./);
+  expect(md).toContain("- **Courier run**");
+  expect(md).toContain("## Sector actions\n\n- Bribed the harbourmaster");
+  expectNoErrors(errors);
+});
