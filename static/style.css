@@ -1289,6 +1289,8 @@ label.opt input{margin-top:3px}
 .sh-cal-award-row{padding:2px 0}
 .sh-cal-award-row input{width:100%;min-width:0}
 .sh-cal-award-name{overflow-wrap:anywhere;font-size:13px}
+textarea.sh-cal-mission-note,.sh-cal-modal textarea.sh-cal-mission-note{width:100%;min-height:48px;margin:2px 0 8px;font-size:13px}
+.sh-cal-mission-notes{white-space:pre-wrap;margin:0 0 4px;padding-left:12px;color:var(--dim)}
 .sh-cal-lifespan{margin:12px 0 0;color:var(--amber)}
 @media (max-width:900px){
   .sh-cal-prose{grid-template-columns:1fr;gap:0}

@@ -9124,6 +9124,17 @@ function calendarEntryRow(entry, undoable, ro) {
       el("div", {}, ...t.split("\n").filter(l => l.trim())
         .map(l => el("div", {}, l))));
   };
+  // Missions with their notes underneath. A month with no notes (every month
+  // logged before they existed) renders the same lines it always did.
+  const missionsProse = (text, notes) => {
+    const t = String(text || "").trim();
+    if (!t) return null;
+    return el("div", { class: "sh-cal-prose" },
+      el("span", { class: "sh-cal-key" }, "Missions"),
+      el("div", {}, ...t.split("\n").map(l => l.trim()).filter(Boolean)
+        .map(l => el("div", {}, l,
+          notes[l] ? el("div", { class: "sub sh-cal-mission-notes" }, notes[l]) : null))));
+  };
   return el("div", { class: "sh-cal-entry" },
     el("div", { class: "sh-cal-entry-head" },
       el("b", { class: "sh-cal-date" }, calendarLabel(entry)),
@@ -9139,10 +9150,31 @@ function calendarEntryRow(entry, undoable, ro) {
                 + "ammunition and the lifespan all go back to where they were",
               onclick: () => undoCalendarEntry(entry) }, "Undo")
           : null)),
-    prose("Missions", entry.missions),
+    missionsProse(entry.missions, entry.mission_notes || {}),
     prose("Sector actions", entry.sector_actions),
     ...lines.map(([k, v]) => el("div", { class: "sh-cal-prose" },
       el("span", { class: "sh-cal-key" }, k), el("div", { class: "sub" }, v))));
+}
+
+/* Notes on a mission: what happened on the run. Kept on the month as
+   entry.mission_notes, keyed by mission name the same way awards are, and
+   optional: a month logged before notes existed has none and shows exactly as
+   it did. The box writes into the same per-line holder as the award numbers,
+   so it rides the same "kept by line index while you type" rule. */
+function missionNoteBox(line, holder) {
+  const ta = el("textarea", { class: "sh-cal-mission-note", rows: "2",
+    placeholder: "What happened on this mission…", "aria-label": `${line} notes`,
+    oninput: e => { holder.note = e.target.value; } });
+  ta.value = holder.note || "";
+  return ta;
+}
+function collectMissionNotes(lines, values) {
+  const out = {};
+  lines.forEach((mission, i) => {
+    const note = String((values[i] || {}).note || "").trim();
+    if (note) out[mission] = note;
+  });
+  return out;
 }
 
 /* The month-end dialog. Resolves to what the player chose, or null — nothing is
@@ -9178,7 +9210,7 @@ function promptTimePasses(from, to) {
       awardRows.innerHTML = "";
       if (!lines.length) {
         awardRows.append(el("p", { class: "hint", style: "margin:0" },
-          "Type a mission above to award Kismet or "
+          "Type a mission above to add notes or award Kismet or "
           + `${RULES.currencyName().toLowerCase()} for it.`));
         return;
       }
@@ -9195,7 +9227,8 @@ function promptTimePasses(from, to) {
         };
         awardRows.append(el("div", { class: "sh-cal-award-row" },
           el("span", { class: "sh-cal-award-name" }, line),
-          num("kismet", 0), num("cash", 0)));
+          num("kismet", 0), num("cash", 0)),
+          missionNoteBox(line, at));
       });
     };
     missions.addEventListener("input", renderAwards);
@@ -9275,7 +9308,7 @@ function promptTimePasses(from, to) {
       // so a block of sector actions in between reads as if the awards belonged
       // to those instead.
       el("div", { class: "sh-cal-block" },
-        el("div", { class: "sh-cal-legend" }, "Awards, by mission"), awardRows),
+        el("div", { class: "sh-cal-legend" }, "Awards and notes, by mission"), awardRows),
       el("div", { class: "sh-cal-block" },
         el("div", { class: "sh-cal-legend" }, "Sector actions taken"), sectors),
       lsBlock, ammoBlock,
@@ -9294,6 +9327,7 @@ function promptTimePasses(from, to) {
               kismet: Math.max(0, (awardValues[i] || {}).kismet || 0),
               cash: Math.max(0, (awardValues[i] || {}).cash || 0) }))
               .filter(a => a.kismet || a.cash),
+            mission_notes: collectMissionNotes(missionLines(), awardValues),
             lifestyle: kind === "spend" ? { action: "spend", name }
               : kind === "buy" ? { action: "buy", name: buySel.value }
               : { action: "squatter", name: "Squatter" },
@@ -9327,6 +9361,8 @@ async function runTimePasses() {
     missions: result.missions, sector_actions: result.sector_actions,
     prev_active: (play.lifestyles || []).find(l => l.active) ? (play.lifestyles.find(l => l.active).name) : null,
     lifestyle: null, ammo: [], awards: [], lifespan: null };
+  if (result.mission_notes && Object.keys(result.mission_notes).length)
+    entry.mission_notes = result.mission_notes;
 
   // --- lifestyle. A bought month is added and then spent, as two ledger rows:
   // that is what actually happens, it reuses the ledger's own undo kinds, and
@@ -9494,7 +9530,7 @@ function editCalendarEntry(entry) {
     awardRows.innerHTML = "";
     if (!lines.length) {
       awardRows.append(el("p", { class: "hint", style: "margin:0" },
-        "Type a mission above to award Kismet or "
+        "Type a mission above to add notes or award Kismet or "
         + `${RULES.currencyName().toLowerCase()} for it.`));
       return;
     }
@@ -9508,6 +9544,7 @@ function editCalendarEntry(entry) {
         const existing = (entry.awards || []).find(a => a.mission === line);
         awardValues[i] = existing ? { kismet: existing.kismet || 0, cash: existing.cash || 0 }
                                    : { kismet: 0, cash: 0 };
+        awardValues[i].note = (entry.mission_notes || {})[line] || "";
       }
       const at = awardValues[i];
       const num = (key, min) => {
@@ -9519,14 +9556,15 @@ function editCalendarEntry(entry) {
       };
       awardRows.append(el("div", { class: "sh-cal-award-row" },
         el("span", { class: "sh-cal-award-name" }, line),
-        num("kismet", 0), num("cash", 0)));
+        num("kismet", 0), num("cash", 0)),
+        missionNoteBox(line, at));
     });
   };
   missions.addEventListener("input", renderAwards);
 
   openSheetModal({
     title: `Edit ${calendarLabel(entry)}`,
-    sub: "Notes and awards only — the lifestyle month, ammunition and lifespan "
+    sub: "Missions, notes and awards only — the lifestyle month, ammunition and lifespan "
       + "this month already spent are not reopened here.",
     build: (refresh, close) => {
       renderAwards();
@@ -9534,7 +9572,7 @@ function editCalendarEntry(entry) {
         el("div", { class: "sh-cal-block" },
           el("div", { class: "sh-cal-legend" }, "Missions taken"), missions),
         el("div", { class: "sh-cal-block" },
-          el("div", { class: "sh-cal-legend" }, "Awards, by mission"), awardRows),
+          el("div", { class: "sh-cal-legend" }, "Awards and notes, by mission"), awardRows),
         el("div", { class: "sh-cal-block" },
           el("div", { class: "sh-cal-legend" }, "Sector actions taken"), sectors),
         el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-top:14px" },
@@ -9577,6 +9615,9 @@ function editCalendarEntry(entry) {
             entry.missions = missions.value;
             entry.sector_actions = sectors.value;
             entry.awards = newAwards;
+            const notes = collectMissionNotes(missionLines(), awardValues);
+            if (Object.keys(notes).length) entry.mission_notes = notes;
+            else delete entry.mission_notes;
             close();
             await playChangedRecalc();
           } }, "Save changes"),
