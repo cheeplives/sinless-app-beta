@@ -112,7 +112,9 @@ test("Swap moves drone weapons (with their mods and magazine) and stows what com
 
 test("the die roller has a New round button that refills pools", async ({ page }) => {
   const errors = watchErrors(page);
-  await openWith(page, [fixture("kitchen-sink-final")]);
+  const c = fixture("kitchen-sink-final");
+  c.play.in_combat = true;       // New round only shows in combat
+  await openWith(page, [c]);
   const used = () => page.evaluate(() => POOL_ORDER.map(p => poolState(p).used));
   await page.evaluate(() => { poolState(POOL_ORDER[0]).setUsed(2); CHAR.play.actions_used = { simple: 1 }; });
   await domClick(page.locator(".sh-roller-fab"));

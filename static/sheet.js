@@ -2272,7 +2272,7 @@ function openPoolRoller({ dice, bonus = 0, label, note, pool,
  * pool from the roller's own list all move the ceiling. */
 function rollerPoolCap() {
   const st = rollerState;
-  if (!st.capToPool || !st.pool || st.mode !== "pool") return Infinity;
+  if (!st.capToPool || !st.pool || st.mode !== "pool" || !inCombat()) return Infinity;
   return Math.max(0, poolState(st.pool).remaining);
 }
 function rollerClampToPool() {
@@ -2287,6 +2287,8 @@ function rollerClampToPool() {
 function rollerSpendPool() {
   const st = rollerState;
   if (!st.pool || st.mode === "initiative") return null;
+  // Out of combat a roll costs nothing: the pool only drains round by round.
+  if (!inCombat()) return null;
   // A shared view can roll all it likes; it doesn't get to spend someone else's
   // pool, even transiently (nothing persists there, but the chip would move).
   if (activeTabObj() && activeTabObj().readonly) return null;
@@ -2354,6 +2356,9 @@ function rollerApply() {
   if (rollerState.mode === "initiative") {
     CHAR.play.initiative = successes + rollerState.bonus;
     schedulePlaySave();
+    // Rolling initiative is how a fight starts, so it puts the sheet in combat.
+    // Already in one, this changes nothing: a re-roll isn't a new round.
+    setCombat(true);
     const input = $(".sh-init-input");
     if (input) input.value = String(CHAR.play.initiative);
   }
@@ -2485,15 +2490,19 @@ function rollerOverlay() {
       // or the second Twin Fire roll is indistinguishable from a stray reopen.
       (isPool && st.seq)
         ? el("span", { class: "sh-roller-seq" }, `${st.seq.i} of ${st.seq.n}`) : null,
-      // The same New Round the Actions strip has: pools back to full, actions
-      // unspent, Heat down a point. Here too because the roller is where a
-      // player is between turns, and it stays open over whatever tab they're on.
-      (activeTabObj() && activeTabObj().readonly) ? null
-        : el("button", { class: "btn small good sh-roller-newround",
-            title: "Start a new round: refill every pool and clear spent actions",
-            onclick: () => { newRound(); rollerRefresh(); } }, "↻ New round"),
       el("button", { class: "sh-roller-close", title: "Close",
         onclick: () => { st.open = false; rollerRefresh(); } }, "✕")),
+    // In combat or not, and in combat the same New Round the Actions strip
+    // has: pools back to full, actions unspent, Heat down a point. Here too
+    // because the roller is where a player is between turns, and it stays open
+    // over whatever tab they're on. A row of its own: beside the title and the
+    // close button there's no room for both at phone width.
+    el("div", { class: "sh-roller-combatrow" },
+      combatToggle(rollerRefresh),
+      ((activeTabObj() && activeTabObj().readonly) || !inCombat()) ? null
+        : el("button", { class: "btn small good sh-roller-newround",
+            title: "Start a new round: refill every pool and clear spent actions",
+            onclick: () => { newRound(); rollerRefresh(); } }, "↻ New round")),
     el("div", { class: "sh-roller-controls" },
       stepBtn(-1, "–"),
       // The skill dice, as a box you can type into. It used to be a read-only
@@ -2592,7 +2601,9 @@ function rollerOverlay() {
     // contradicting itself about the player's own dice.
     panel.append(el("div", { class: "sh-roller-poolrow" }, sel,
       el("span", { class: "sub" + (!st.pool && st.prepaid ? " sh-roller-prepaid" : "") },
-        st.pool
+        (st.pool && !inCombat())
+          ? "Out of combat: no dice spent"
+        : st.pool
           // A cost, not a penalty: said as one, so it can't be read as −3d.
           ? `Costs ${eff.limit} ${st.pool}${eff.bonus ? `, ${eff.bonus} bonus ${eff.bonus === 1 ? "die" : "dice"} free` : ""}`
             + (Number.isFinite(poolCap) ? ` · up to ${poolCap} — ${st.pool} left this round` : "")
@@ -7776,6 +7787,37 @@ function newRound() {
   CHAR.play.dodge_dice = 0;
   playChanged();
 }
+/* In a fight or not. Pools, MCP dice and the loadout's action costs only drain
+ * in combat; outside one a roll uses its dice and leaves the pool full, so
+ * nobody has to press New round to undo a roll that never cost anything.
+ * Manual counters (a pool tile's ±, an action's ±, Beast dice, Kismet) work
+ * either way: those are the player keeping their own books. */
+function inCombat() { return !!(CHAR.play && CHAR.play.in_combat); }
+
+/* Into or out of a fight. Both ways start from a fresh round: you enter with
+ * full pools and leave with them. A no-op when nothing changes, so re-rolling
+ * initiative mid-fight doesn't hand the round back. */
+function setCombat(on) {
+  if (activeTabObj() && activeTabObj().readonly) return;
+  if (inCombat() === !!on) return;
+  CHAR.play.in_combat = !!on;
+  newRound();             // saves and re-renders
+}
+
+/* The "In combat" switch. One component for the roller, the Actions strip and
+ * the Actions card, so all three read the same state. A shared view shows it
+ * but can't flip it. */
+function combatToggle(after) {
+  const ro = !!(activeTabObj() && activeTabObj().readonly);
+  return el("label", { class: "opt sh-combat-toggle",
+      title: "In combat, rolls spend their pool and New round refills it. "
+        + "Out of combat, rolls leave pools full. Rolling initiative turns this on." },
+    el("input", { type: "checkbox", ...(inCombat() ? { checked: 1 } : {}),
+      disabled: ro ? "1" : null,
+      onchange: e => { setCombat(e.target.checked); if (after) after(); } }),
+    el("span", {}, "In combat"));
+}
+
 /* What a round costs you, tracked as it's spent (issue #32).
  *
  * Actions come from the engine — `simple_actions` plus the exploit actions each
@@ -7794,7 +7836,8 @@ function actionsCard() {
 
   const card = el("div", { class: "card sh-card" },
     el("div", { class: "sh-card-head" }, el("h3", {}, "Actions this round"),
-      ro ? null : counterBtn("↻ New round", newRound, "good")));
+      combatToggle(),
+      (ro || !inCombat()) ? null : counterBtn("↻ New round", newRound, "good")));
   for (const r of rows) {
     const spent = Math.max(0, Math.min(used[r.key] || 0, r.total));
     const left = r.total - spent;
@@ -7906,7 +7949,8 @@ function actionsStrip() {
       return `${r.label} ${r.total - spent}/${r.total}`;
     }).join(" · ");
     return el("div", { class: "sh-actions-strip collapsed" },
-      ro ? null : counterBtn("↻ New round", newRound, "good"),
+      combatToggle(),
+      (ro || !inCombat()) ? null : counterBtn("↻ New round", newRound, "good"),
       el("button", { class: "sh-strip-toggle", title: "Show the action counters",
         onclick: toggle }, "▸ Actions"),
       el("span", { class: "sh-apill-summary" }, summary),
@@ -7916,7 +7960,8 @@ function actionsStrip() {
   }
 
   const strip = el("div", { class: "sh-actions-strip" },
-    ro ? null : counterBtn("↻ New round", newRound, "good"),
+    combatToggle(),
+    (ro || !inCombat()) ? null : counterBtn("↻ New round", newRound, "good"),
     el("button", { class: "sh-strip-toggle", title: "Fold the action counters away",
       onclick: toggle }, "▾ Actions"));
   for (const r of rows) {
@@ -7985,7 +8030,7 @@ function exploitActionTotal(kind) {
  * Actions This Round itself (New Round, the ± counters, the Complex
  * button) are unaffected either way. */
 function spendActionUnits(kind, n, why) {
-  if (!CHAR.play.action_costs) return true;
+  if (!CHAR.play.action_costs || !inCombat()) return true;
   const used = (CHAR.play.actions_used = CHAR.play.actions_used || {});
   const exploitLeft = kind ? Math.max(0, exploitActionTotal(kind) - (used[kind] || 0)) : 0;
   const simpleLeft = (CALC.combat.simple_actions || 0) - (used.simple || 0);
@@ -9836,7 +9881,8 @@ function unskilledRoll(pool) {
   // Set before setUsed(), which re-renders synchronously via playChanged() --
   // the result has to already be in place for that render to show it.
   unskilledRollResult[pool] = { dice, raw, effective: Math.floor(raw / 4) };
-  ps.setUsed(ps.max);
+  if (inCombat()) ps.setUsed(ps.max);
+  else renderSheet();     // out of combat the pool stays full; just show the result
 }
 
 function shSkills(body) {
@@ -13620,10 +13666,12 @@ function runProgram(name, row) {
   // this is a no-op that succeeds, and only the dice are charged.
   if (!spendActionUnits("Decking", spec.actionUnits, `running ${name}`)) return;
 
-  const paid = Math.min(spec.cost, spec.available);
-  const fromMcp = Math.min(paid, spec.mcp);
-  const fromPool = paid - fromMcp;
-  CHAR.play.mcp_dice = spec.mcp - fromMcp;
+  // Out of combat nothing drains, so the run rolls its full cost and pays none.
+  const fighting = inCombat();
+  const paid = fighting ? Math.min(spec.cost, spec.available) : spec.cost;
+  const fromMcp = fighting ? Math.min(paid, spec.mcp) : 0;
+  const fromPool = fighting ? paid - fromMcp : 0;
+  if (fighting) CHAR.play.mcp_dice = spec.mcp - fromMcp;
   if (fromPool) {
     const ps = poolState(spec.pool);
     CHAR.play.pool_used = CHAR.play.pool_used || {};
@@ -13647,7 +13695,8 @@ function runProgram(name, row) {
     penaltySources: [{ label: "No Nerve Rig", kind: "Decking", dice: nerveRigPenalty }],
     note: `${spec.skill}: ${spec.skillDice} skill + ${spec.rating} rating`
       + (spec.bonusDice ? ` + ${spec.bonusDice} bonus` : "")
-      + (paidBits.length ? ` · paid ${paidBits.join(" + ")}` : " · nothing to pay with")
+      + (!fighting ? " · out of combat, no dice spent"
+        : paidBits.length ? ` · paid ${paidBits.join(" + ")}` : " · nothing to pay with")
       + (nerveRigPenalty ? ` · −${nerveRigPenalty} no Nerve Rig` : ""),
     // The roller opens pool-less because the cost is already settled above;
     // this is what says so on the pool row, which otherwise reads "no pool

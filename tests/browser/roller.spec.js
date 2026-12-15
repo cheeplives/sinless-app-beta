@@ -24,6 +24,7 @@ for (const [label, pool] of [["Dodge", "Finesse"], ["Soak", "Brawn"]]) {
     // which would leave a die unspent and blur what this test is about.
     const c = fixture("kitchen-sink-final");
     c.play.physical_damage = 0; c.play.stun_damage = 0;
+    c.play.in_combat = true;     // the cap and the spend are combat-only
     await openWith(page, [c]);
     // Leave exactly 2 dice in the pool.
     await page.evaluate(p => { const ps = poolState(p); ps.setUsed(ps.max - 2); renderSheet(); }, pool);
