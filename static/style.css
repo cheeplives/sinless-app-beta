@@ -2435,3 +2435,43 @@ body.sheet-readonly .sh-readonly-banner .btn{pointer-events:auto;opacity:1}
     select,textarea{font-size:16px!important}
   }
 }
+
+/* ---------- Mission loadout (Overview) ----------
+   Two columns divided by a hairline: Ready (what you reach for in a fight) and
+   Packed (what comes along in the bag). Ready gets the wider share because the
+   gun rows and hand cards carry fire controls; Packed is a list of names. One
+   column on narrow screens, with the hairline moved to the top. */
+.sh-loadout .sh-card-head{margin-bottom:8px}
+.sh-loadout-sum{flex:1 1 auto}
+.sh-loadout-sum b{font-family:var(--mono);color:var(--strong);font-weight:600}
+.sh-loadout-sum b.bad{color:var(--bad)}
+.sh-loadout-cols{display:grid;grid-template-columns:minmax(0,2fr) minmax(220px,1fr);gap:16px;align-items:start}
+.sh-loadout-ready,.sh-loadout-packed{min-width:0}
+.sh-loadout-packed{border-left:1px solid var(--line);padding-left:16px;overflow-wrap:anywhere}
+.sh-loadout-ready > .k,.sh-loadout-packed > .k{font-family:var(--disp);font-size:13px;color:var(--manon);margin-bottom:6px}
+.sh-packed-row{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:6px 0;
+  border-top:1px solid var(--line-soft)}
+.sh-packed-row:first-of-type{border-top:0}
+.sh-packed-row .sub{font-size:12px}
+.sh-packed-left{margin-top:8px}
+@media(max-width:900px){
+  .sh-loadout-cols{grid-template-columns:minmax(0,1fr)}
+  .sh-loadout-packed{border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:10px}
+}
+/* The planner dialog: totals strip, then one table per kind of item. */
+.sh-plan-sum{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);border-radius:var(--radius);margin:4px 0 12px}
+.sh-plan-sum > div{padding:8px 12px;min-width:0}
+.sh-plan-sum > div + div{border-left:1px solid var(--line)}
+.sh-plan-sum .k{font-size:12px;color:var(--dim)}
+.sh-plan-sum b{font-family:var(--mono);font-size:16px;color:var(--strong)}
+.sh-plan-sum b.bad{color:var(--bad)}
+.sh-plan-meter{height:6px;border-radius:var(--radius);background:var(--panel-2);overflow:hidden;margin-top:4px}
+.sh-plan-meter > i{display:block;height:100%;background:var(--ok)}
+.sh-plan-meter.bad > i{background:var(--bad)}
+.sh-plan-table{width:100%;margin-bottom:12px}
+.sh-plan-table .sub{font-size:12px}
+.sh-plan-left td:first-child b{color:var(--dim)}
+.sh-plan-take{display:inline-flex;align-items:center;gap:6px;margin-right:8px}
+.sh-plan-table tr.sh-plan-group th{padding-top:14px;color:var(--manon);font-family:var(--disp);font-size:13px}
+.sh-loadout-sum b{font-family:var(--body)}
+.sh-plan-sum .sub{color:var(--dim);font-size:12px}

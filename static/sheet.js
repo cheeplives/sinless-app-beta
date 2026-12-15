@@ -6468,17 +6468,24 @@ function weaponOnPerson(w) {
  * grenade's own Conceal rating. Two 0.5-Weight grenades (1.0 wt) count once;
  * four (2.0 wt) count twice. A held weapon (gun, blade) isn't a stack and
  * keeps the old one-copy-per-entry rule. */
-function concealCallout() {
+/* The numbers behind concealCallout, shared with the Overview's loadout summary
+ * and the loadout planner so all three agree. `conceal(w)` is what one carried
+ * entry adds to the total; `rating(w)` is the weapon's own Conceal, which the
+ * planner shows for a weapon that is left behind and so adds nothing. Null when
+ * nothing is carried. */
+function concealSummary() {
   const row = w => DATA.tables.weapons.find(x => x.Weapon === w.name) || {};
-  const carried = allWeapons().filter(weaponOnPerson);
-  if (!carried.length) return null;
+  const all = allWeapons();
+  const carried = all.filter(weaponOnPerson);
   // Resolved by position, not by name: two identical guns are two silhouettes
   // and both have to count. See calcRowFor for why a name-find is wrong here.
+  const rating = w => toIntSafe(calcRowFor(w, all).Conceal ?? row(w).Conceal);
   const conceal = w => {
-    const calc = calcRowFor(w, carried);
-    const base = toIntSafe(calc.Conceal);
+    if (!weaponOnPerson(w)) return 0;
+    const calc = calcRowFor(w, all);
+    const base = toIntSafe(calc.Conceal ?? row(w).Conceal);
     if (row(w).Type !== "Thrown") return base;
-    const carriedWeight = (+calc.Weight || 0) * carriedQty(w);
+    const carriedWeight = (+(calc.Weight ?? row(w).Weight) || 0) * carriedQty(w);
     return Math.floor(carriedWeight) * base;
   };
   const total = carried.reduce((n, w) => n + conceal(w), 0);
@@ -6486,6 +6493,12 @@ function concealCallout() {
   // Subterfuge 0 can't cover anything, so any bulk at all is showing. Guarded
   // rather than divided, because total/0 is Infinity and reads as a bug.
   const hidden = total === 0 || (sub > 0 && total / sub <= 1);
+  return { carried, total, sub, hidden, conceal, rating };
+}
+
+function concealCallout() {
+  const { carried, total, sub, hidden, conceal } = concealSummary();
+  if (!carried.length) return null;
   return el("div", { class: "sh-conceal" + (hidden ? "" : " bad"),
       title: carried.map(w => `${w.name} ${conceal(w)}`).join(" · ") },
     el("span", { class: "k" }, "Conceal"), " ",
@@ -6505,6 +6518,186 @@ function concealCallout() {
 const TWO_HANDED_COMPANION = {
   "Militech M31-a1 Advanced Combat Weapon": "Militech M31-a1G",
 };
+
+/* The Overview loadout's Packed column: everything on you that isn't in a hand,
+ * on your body or worn -- carried weapons not being held, ammo, gear, decks,
+ * drones and vehicles -- then one line naming what stayed home. The lists come
+ * from the same settings the Gear tab edits (Equip, Worn, Carried), so this
+ * only reads; openLoadoutPlanner() is where they change. */
+function packedColumn(box, { equippedWeapons, emptyStacks, weaponsAll, armorAll, ammoOnHand }) {
+  const wrow = w => DATA.tables.weapons.find(x => x.Weapon === w.name) || {};
+  const grow = g => DATA.tables.misc_gear.find(x => x.Item === g.name) || {};
+  const isAmmo = r => (r.Class || "").startsWith("Ammo");
+  const rows = [];
+  const line = (name, right, sub) => rows.push(el("div", { class: "sh-packed-row" },
+    el("div", {}, el("b", {}, name), sub ? el("div", { class: "sub" }, sub) : null),
+    right ? el("span", { class: "sub num" }, right) : null));
+
+  // Carried but in no hand: the hand <select> on the left picks one up.
+  equippedWeapons.filter(w => w.hand == null).forEach(w => {
+    const r = wrow(w);
+    const n = r.Type === "Thrown" ? carriedQty(w) : 1;
+    line(w.name, n > 1 ? `×${n}` : "", r.Type || "Weapon");
+  });
+  ammoOnHand.forEach(a => line(a.name, `${a.uses} uses`,
+    [a.row.Effect || "", a.row.Notes || ""].filter(Boolean).join(" · ")));
+  allGear().forEach(g => {
+    const r = grow(g);
+    if (isAmmo(r)) return;
+    const n = carriedQty(g);
+    if (n > 0) line(g.name, n > 1 ? `×${n}` : "", r.Class || "");
+  });
+  const units = [["Deck", allDecks()], ["Drone", allDrones()], ["Vehicle", allVehicles()]];
+  for (const [kind, list] of units)
+    list.filter(u => u.carried !== false).forEach(u => line(u.label || u.name, "", kind));
+
+  if (rows.length) box.append(...rows);
+  else box.append(el("p", { class: "hint" }, "Nothing packed. Plan loadout picks what comes along."));
+
+  // What you own but left behind, named so it never reads as lost. An emptied
+  // Thrown stack with some still owned is here too; one thrown down to nothing
+  // owned has its own "buy more" hint under the hands instead.
+  const left = [
+    ...weaponsAll.filter(w => w.equipped === false),
+    ...emptyStacks.filter(w => ownedQty(w) > 0),
+    ...armorAll.filter(a => a.active === false),
+    ...allGear().filter(g => !isAmmo(grow(g)) && ownedQty(g) > 0 && carriedQty(g) === 0),
+    ...units.flatMap(([, list]) => list.filter(u => u.carried === false)),
+  ].map(x => x.label || x.name);
+  if (left.length)
+    box.append(el("p", { class: "hint sh-packed-left" }, `Left behind: ${left.join(" · ")}.`));
+}
+
+/* Plan loadout: everything the character owns in one dialog, with what each
+ * piece weighs and how much it shows, and a Take control per row. It edits the
+ * same fields the Gear tab's Equip / Worn / Carried boxes do (w.equipped,
+ * a.active, carried_qty via setCarriedQty, u.carried), so an older saved
+ * character needs nothing new, and nothing is bought, sold or deleted here.
+ * The totals at the top are carriedLoad() and concealSummary(), the same
+ * numbers the Gear tab and the Overview print. Ammo isn't listed: it rides
+ * with the guns, and the Overview counts it by uses owned. */
+function openLoadoutPlanner() {
+  openSheetModal({
+    title: "Plan mission loadout",
+    sub: "Choose what comes on the mission. This sets the same Equip, Worn and Carried "
+      + "boxes as the Gear tab. Nothing is bought, sold or deleted.",
+    restoreSel: "#plan-loadout",
+    maxWidth: "760px",
+    build: refresh => {
+      const changed = async () => { await playChangedRecalc(); refresh(); };
+      const r1 = n => String(Math.round((+n || 0) * 10) / 10);
+      const { load, strength, overburdened } = carriedLoad();
+      const cs = concealSummary();
+      const out = [];
+
+      out.push(el("div", { class: "sh-plan-sum" },
+        el("div", {}, el("div", { class: "k" }, "Load vs Strength"),
+          el("b", overburdened ? { class: "bad" } : {}, `${load} / ${strength}`),
+          el("div", { class: "sh-plan-meter" + (overburdened ? " bad" : "") },
+            el("i", { style: `width:${Math.min(100, strength > 0 ? load / strength * 100 : 100)}%` }))),
+        el("div", {}, el("div", { class: "k" }, "Conceal vs Subterfuge"),
+          el("b", cs.hidden ? {} : { class: "bad" }, `${cs.total} / ${cs.sub}`),
+          el("div", { class: "sub" }, cs.hidden ? "Weapons hidden" : "Weapons not concealed"))));
+
+      const check = (on, label, onchange) => el("label", { class: "sh-plan-take" },
+        el("input", { type: "checkbox", ...(on ? { checked: 1 } : {}),
+          "aria-label": label, onchange }),
+        el("span", {}, "Take"));
+      // One table for every kind, so the Weight and Conceal columns line up
+      // down the whole dialog; each kind opens with its own heading row.
+      const table = el("table", { class: "sh-plan-table" },
+        el("tr", {}, el("th", {}, "Item"), el("th", {}, "Take"),
+          el("th", { class: "num" }, "Weight"), el("th", { class: "num" }, "Conceal")));
+      const group = (title, rows) => {
+        if (!rows.length) return;
+        table.append(el("tr", { class: "sh-plan-group" }, el("th", { colspan: "4" }, title)));
+        rows.forEach(r => table.append(r));
+      };
+      const tr = (taken, name, sub, take, wt, conceal) =>
+        el("tr", { class: taken ? "" : "sh-plan-left" },
+          el("td", {}, el("b", {}, name), sub ? el("div", { class: "sub" }, sub) : null),
+          el("td", {}, take), wt, conceal);
+      const none = () => el("td", { class: "num sub" }, "—");
+
+      // Weapons. Conceal is the weapon's own rating; for a carried Thrown
+      // stack the line under it says what the stack adds at this count.
+      group("Weapons", allWeapons().map(w => {
+        const r = DATA.tables.weapons.find(x => x.Weapon === w.name) || {};
+        const thrown = r.Type === "Thrown";
+        const on = weaponOnPerson(w);
+        const owned = ownedQty(w), carried = carriedQty(w);
+        const take = thrown
+          ? [check(on, `Take ${w.name}`, async e => {
+              w.equipped = e.target.checked;
+              if (w.equipped && carried === 0 && owned > 0) setCarriedQty(w, owned);
+              await changed();
+            }),
+            (on && owned > 1) ? shCarriedStepper(w, changed) : null]
+          : check(w.equipped !== false, `Take ${w.name}`, async e => {
+              w.equipped = e.target.checked; await changed(); });
+        const sub = [r.Type || "", Number.isInteger(w.hand) && on ? `Hand ${w.hand + 1}` : "",
+          thrown ? `own ${owned}` : ""].filter(Boolean).join(" · ");
+        const unit = +r.Weight || 0;
+        const wt = el("td", { class: "num" }, thrown ? `${r1(unit)} ea` : r1(unit),
+          thrown && on ? el("div", { class: "sub" }, `${r1(unit * carried)} carried`) : null);
+        const conceal = el("td", { class: "num" }, String(cs.rating(w)),
+          thrown && on ? el("div", { class: "sub" }, `adds ${cs.conceal(w)}`) : null);
+        return tr(on, w.name, sub, take, wt, conceal);
+      }));
+
+      // Armor: one piece per slot, the same rule the Gear tab's Worn box keeps.
+      const armorAll = allArmor();
+      group("Armor", armorAll.map((a, i) => {
+        const r = DATA.tables.armor.find(x => x.Armor === a.name) || {};
+        const arow = (CALC.armor || [])[i] || {};
+        const trim = [arow.style, arow.material].filter(Boolean).join(" · ");
+        const sub = [r.Slot === "Outer*" ? "Helmet" : (r.Slot || ""),
+          `${r.Ballistic || 0} / ${r.Impact || 0}`, trim].filter(Boolean).join(" · ");
+        const take = check(a.active !== false, `Wear ${a.name}`, async e => {
+          a.active = e.target.checked;
+          if (a.active && r.Slot) armorAll.forEach(other => {
+            if (other === a) return;
+            const os = (DATA.tables.armor.find(x => x.Armor === other.name) || {}).Slot;
+            if (os === r.Slot) other.active = false;
+          });
+          await changed();
+        });
+        return tr(a.active !== false, a.name, sub, take,
+          el("td", { class: "num" }, r1(r.wt)), none());
+      }));
+
+      // Gear (not ammo). A stack of more than one gets a count, a single item
+      // a box; a stack used down to nothing has nothing to take.
+      group("Gear", allGear().map(g => {
+        const r = DATA.tables.misc_gear.find(x => x.Item === g.name) || {};
+        if ((r.Class || "").startsWith("Ammo")) return null;
+        const owned = ownedQty(g), carried = carriedQty(g);
+        const take = owned > 1 ? shCarriedStepper(g, changed)
+          : owned === 1 ? check(carried > 0, `Take ${g.name}`, async e => {
+              setCarriedQty(g, e.target.checked ? owned : 0); await changed(); })
+          : el("span", { class: "sub" }, "None left");
+        const unit = +r.Weight || 0;
+        const wt = el("td", { class: "num" }, owned > 1 ? `${r1(unit)} ea` : r1(unit),
+          owned > 1 && carried > 0 ? el("div", { class: "sub" }, `${r1(unit * carried)} carried`) : null);
+        const sub = [r.Class || "", owned > 1 ? `own ${owned}` : ""].filter(Boolean).join(" · ");
+        return tr(carried > 0, g.name, sub, take, wt, none());
+      }).filter(Boolean));
+
+      // Decks, drones, vehicles: a plain yes/no, and no weight or Conceal in
+      // the tables to show.
+      group("Decks, drones and vehicles", [["Deck", allDecks()], ["Drone", allDrones()],
+        ["Vehicle", allVehicles()]].flatMap(([kind, list]) => list.map(u =>
+          tr(u.carried !== false, u.label || u.name, kind,
+            check(u.carried !== false, `Take ${u.label || u.name}`, async e => {
+              u.carried = e.target.checked; await changed(); }),
+            none(), none()))));
+
+      if (table.children.length > 1) out.push(table);
+      else out.push(el("p", { class: "hint" }, "Nothing owned yet. Buy equipment on the Gear tab."));
+      return out;
+    },
+  });
+}
 
 function shOverview(body) {
   const play = CHAR.play;
@@ -6845,16 +7038,30 @@ function shOverview(body) {
     }
     return [...byName.values()];
   })();
-  if (equippedWeapons.length || emptyStacks.length || cyberguns.length || wornArmor.length
-      || grantedWeapons.length || traitGear.length || ammoOnHand.length
-      || (CALC.combat.armor_sources || []).length) {
+  // Anything owned at all keeps the card up, even with nothing carried: the
+  // planner on it is how you pick things up again.
+  const ownsKit = weaponsAll.length || armorAll.length || allGear().length
+      || allDecks().length || allDrones().length || allVehicles().length;
+  if (ownsKit || cyberguns.length || grantedWeapons.length || traitGear.length
+      || ammoOnHand.length || (CALC.combat.armor_sources || []).length) {
     /* The dice you actually roll to attack with this weapon, shown next to its
      * type: rank in the mapped skill (CALC .final already folds in the untrained
      * group fallback, so Unarmed 4 shows Melee Weapons as 2) plus the weapon's
      * own Accuracy. Melee rows list Reach and carry no Accuracy, so those come
      * out as the bare skill. Returns null when nothing maps, so it can be
      * dropped straight into el(). */
-    const loadout = el("div", { class: "card sh-card" }, el("h3", {}, "Loadout"));
+    // Mission loadout (two columns): Ready is what you reach for in a fight --
+    // natural and implanted weapons, the hands, armor -- and Packed is what
+    // you'd dig out between scenes: carried weapons not in a hand, ammo, gear,
+    // decks and drones, with whatever stayed home named under it. Everything
+    // the old single-column card built still goes into Ready through the same
+    // `loadout.append` calls, so only the frame around it changed. The Plan
+    // loadout button opens openLoadoutPlanner(), which edits the same Equip /
+    // Worn / Carried settings the Gear tab does.
+    const loadout = el("div", { class: "sh-loadout-ready" },
+      el("div", { class: "k" }, "Ready"));
+    const packed = el("div", { class: "sh-loadout-packed" },
+      el("div", { class: "k" }, "Packed"));
 
     // Natural / implanted / power-granted weapons (Hand Razors, Spurs, Fangs,
     // Iron Fist, an Eye Laser) lead the Loadout: they're the things that are
@@ -7435,15 +7642,8 @@ function shOverview(body) {
       loadout.append(cards);
       loadout.append(concealCallout());
 
-      // Carried but not in a hand right now -- names only; press the select
-      // above to actually wield one. Distinct from "dormant" below: this
-      // weapon was never assigned, that one was and the hand it was in is
-      // gone (fewer hands now than when it was picked up).
-      const carried = equippedWeapons.filter(w => w.hand == null);
-      if (carried.length) {
-        loadout.append(el("p", { class: "hint" },
-          `Carried, not in hand: ${carried.map(w => w.name).join(" · ")}.`));
-      }
+      // Carried but not in a hand right now: listed in the Packed column,
+      // where the hand <select> above picks it up from.
       // Never cleared on a shrink (fewer hands than before) -- same ruling as
       // play.bond_slots: raising the count back hands the weapon back, so the
       // assignment is kept rather than lost. Named here so it doesn't read as
@@ -7468,52 +7668,24 @@ function shOverview(body) {
       // that player to raise Carried would be advice that silently does
       // nothing. They need to buy more. (emptyStacks itself is built at the top
       // of the section -- the render gates above need it too.)
-      const inStash = emptyStacks.filter(w => ownedQty(w) > 0);
       const spent = emptyStacks.filter(w => ownedQty(w) <= 0);
-      if (inStash.length) {
-        loadout.append(el("p", { class: "hint" },
-          `Owned but none carried: ${inStash.map(w => w.name).join(" · ")} — `
-          + `nothing has been deleted; raise Carried on the Gear tab to have `
-          + `${inStash.length > 1 ? "them" : "it"} to hand.`));
-      }
+      // A stack with some left in the stash is named under Packed with the
+      // rest of what stayed home; Plan loadout carries it again.
       if (spent.length) {
         loadout.append(el("p", { class: "hint" },
           `All thrown, none left: ${spent.map(w => w.name).join(" · ")} — `
           + `a thrown weapon is spent, so buy more from the Gear tab to carry `
           + `${spent.length > 1 ? "them" : "it"} again.`));
       }
-      // A weapon you own but haven't equipped is absent above entirely, which
-      // reads as the sheet having lost it. Name them, and say where to fix it.
-      const stowed = weaponsAll.filter(w => w.equipped === false);
-      if (stowed.length) {
-        loadout.append(el("p", { class: "hint" },
-          `Not equipped, so not carried: ${stowed.map(w => w.name).join(" · ")}. `
-          + `Tick Equip on the Gear tab to carry ${stowed.length > 1 ? "them" : "it"}.`));
-      }
+      // A weapon you own but haven't equipped is named under Packed's
+      // "Left behind" line, so it never reads as the sheet having lost it.
     }
-    // Armor and Ammo sit side by side in half-width boxes, the same shape the
-    // hand cards use (#60): both were full-width bands stacked under the guns,
-    // and neither carries enough to earn the whole width. auto-fit means they
-    // pair up when there is room and stack when there is not, so the phone
-    // layout is unchanged. Armor leads because it is the longer of the two and
-    // the one consulted on every incoming hit.
+    // Armor sits in its own box under the hands in the Ready column (#60).
+    // Ammo used to pair with it here; it is listed in Packed now.
     const loadoutBoxes = el("div", { class: "sh-loadout-boxes" });
 
-    // Ammo on hand, listed under the weapons it feeds (issue #21). Uses remaining
-    // are tracked on the Gear tab; Effect/Notes come straight from the table.
-    let ammoBox = null;
-    if (ammoOnHand.length) {
-      const amt = el("table");
-      amt.append(el("tr", {}, el("th", {}, "Ammo"), el("th", { class: "num" }, "Uses"),
-        el("th", {}, "Effect / restrictions")));
-      ammoOnHand.forEach(a => amt.append(el("tr", {},
-        el("td", {}, el("b", {}, a.name)),
-        el("td", { class: "num" }, String(a.uses)),
-        el("td", { class: "sub" }, [a.row.Effect || "", a.row.Notes || ""]
-          .filter(Boolean).join(" · ") || "—"))));
-      ammoBox = el("div", { class: "sh-loadout-box" },
-        el("div", { class: "k" }, "Ammo"), amt);
-    }
+    // Ammo on hand (issue #21) is listed in the Packed column by
+    // packedColumn(), with its uses and what it does.
     // (Both the natural / cyber and trait-mounted tables are built and appended
     // above the equipped weapons — what's part of you, then what's bolted to
     // you, then what you picked up.)
@@ -7654,9 +7826,22 @@ function shOverview(body) {
       }
       loadoutBoxes.append(armorBox);
     }
-    if (ammoBox) loadoutBoxes.append(ammoBox);
     if (loadoutBoxes.children.length) loadout.append(loadoutBoxes);
-    body.append(loadout);
+    packedColumn(packed, { equippedWeapons, emptyStacks, weaponsAll, armorAll, ammoOnHand });
+
+    const { load, strength, overburdened } = carriedLoad();
+    const cs = concealSummary();
+    const head = el("div", { class: "sh-card-head" },
+      el("h3", {}, "Mission loadout"),
+      el("span", { class: "sub sh-loadout-sum" },
+        "Load ", el("b", overburdened ? { class: "bad" } : {}, `${load} / ${strength}`),
+        " · Conceal ", el("b", cs.hidden ? {} : { class: "bad" }, `${cs.total} / ${cs.sub}`),
+        ` · Armor ${CALC.combat.ballistic_armor}B / ${CALC.combat.impact_armor}I`),
+      ro ? null : el("button", { class: "btn-add", id: "plan-loadout",
+        title: "Choose what you take on the mission",
+        onclick: () => openLoadoutPlanner() }, "Plan loadout"));
+    body.append(el("div", { class: "card sh-card sh-loadout" }, head,
+      el("div", { class: "sh-loadout-cols" }, loadout, packed)));
   }
 
   // --- temporary effects + active modifiers
@@ -11936,6 +12121,37 @@ function openGearShop() {
   });
 }
 
+/* Carried load: equipped weapons + worn armor + carried gear, against
+ * Strength. Shared by the Gear tab's Carried load card, the Overview's loadout
+ * summary and the loadout planner, so the three can't disagree. */
+function carriedLoad() {
+  const wtNum = n => +n || 0;
+  let load = 0;
+  // What you are actually carrying, not one of each row. A Thrown weapon is a
+  // single entry holding many grenades, so counting it once both under-reported
+  // a full bandolier (ten grenades weighed the same as one) and kept charging
+  // you for a stack you had already thrown away. carriedQty is 1 for an
+  // ordinary gun, which has no Qty/Carried pair, so nothing else moves -- and
+  // this is what the gear line below has always done.
+  allWeapons().filter(weaponOnPerson).forEach(w => {
+    const r = DATA.tables.weapons.find(x => x.Weapon === w.name) || {};
+    load += wtNum(r.Weight) * carriedQty(w);
+  });
+  allArmor().filter(a => a.active !== false).forEach(a => {
+    const r = DATA.tables.armor.find(x => x.Armor === a.name) || {};
+    load += wtNum(r.wt);
+  });
+  // Only what's actually on you counts against Strength -- gear left in a stash
+  // carries no weight, which is the point of the per-item carried count.
+  allGear().forEach(g => {
+    const r = DATA.tables.misc_gear.find(x => x.Item === g.name) || {};
+    load += wtNum(r.Weight) * carriedQty(g);
+  });
+  load = Math.round(load * 10) / 10;
+  const strength = CALC.attributes.Strength.final;
+  return { load, strength, overburdened: load > strength };
+}
+
 function shGear(body) {
   const play = CHAR.play;
   // Shared read-only flag for the tab's editable controls (a shared view reads
@@ -11978,30 +12194,7 @@ function shGear(body) {
   // Carried load: equipped weapons + worn armor + gear vs Strength. Sits
   // half-width, stacked under Woolongs.
   const wtNum = n => +n || 0;
-  let load = 0;
-  // What you are actually carrying, not one of each row. A Thrown weapon is a
-  // single entry holding many grenades, so counting it once both under-reported
-  // a full bandolier (ten grenades weighed the same as one) and kept charging
-  // you for a stack you had already thrown away. carriedQty is 1 for an
-  // ordinary gun, which has no Qty/Carried pair, so nothing else moves -- and
-  // this is what the gear line below has always done.
-  allWeapons().filter(weaponOnPerson).forEach(w => {
-    const r = DATA.tables.weapons.find(x => x.Weapon === w.name) || {};
-    load += wtNum(r.Weight) * carriedQty(w);
-  });
-  allArmor().filter(a => a.active !== false).forEach(a => {
-    const r = DATA.tables.armor.find(x => x.Armor === a.name) || {};
-    load += wtNum(r.wt);
-  });
-  // Only what's actually on you counts against Strength -- gear left in a stash
-  // carries no weight, which is the point of the per-item carried count.
-  allGear().forEach(g => {
-    const r = DATA.tables.misc_gear.find(x => x.Item === g.name) || {};
-    load += wtNum(r.Weight) * carriedQty(g);
-  });
-  load = Math.round(load * 10) / 10;
-  const strength = CALC.attributes.Strength.final;
-  const overburdened = load > strength;
+  const { load, strength, overburdened } = carriedLoad();
   const loadCard = el("div", { class: "card sh-card", id: "gear-load" }, el("h3", {}, "Carried load"),
     el("div", { class: "sh-advrow" },
       el("span", {}, "Equipped/worn weight vs Strength"),
