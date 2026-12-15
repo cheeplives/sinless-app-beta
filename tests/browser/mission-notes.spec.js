@@ -29,8 +29,15 @@ test("a month logged before notes existed still shows, and Edit adds notes to it
   await box.fill("Fence shorted us.\nOwe Rico a favour.");
   await domClick(page.locator("button", { hasText: "Save changes" }));
 
-  await expect(entry.locator(".sh-cal-mission-notes")).toHaveCount(1);
-  await expect(entry.locator(".sh-cal-mission-notes")).toContainText("Owe Rico a favour.");
+  // Folded shut until the mission name is clicked, and stays open after a re-render.
+  const fold = entry.locator("details.sh-cal-mission-fold");
+  await expect(fold).toHaveCount(1);
+  await expect(fold.locator(".sh-cal-mission-notes")).toBeHidden();
+  await domClick(fold.locator("summary", { hasText: "Dockside heist" }));
+  await expect(fold.locator(".sh-cal-mission-notes")).toBeVisible();
+  await expect(fold.locator(".sh-cal-mission-notes")).toContainText("Owe Rico a favour.");
+  await page.evaluate(() => renderSheet());
+  await expect(page.locator(".sh-cal-entry details.sh-cal-mission-fold").first()).toHaveAttribute("open", "");
   const saved = await page.evaluate(() => CHAR.play.calendar.entries[0]);
   expect(saved.mission_notes).toEqual({ "Dockside heist": "Fence shorted us.\nOwe Rico a favour." });
   // Nothing else on the old month moved: the award is untouched, no new cash.
@@ -65,5 +72,28 @@ test("Time passes saves a note typed beside a mission", async ({ page }) => {
   expect(saved.mission_notes).toEqual({ "Rooftop extraction": "Lost the drone." });
   await expect(page.locator(".sh-cal-entry").first().locator(".sh-cal-mission-notes"))
     .toHaveText("Lost the drone.");
+  // A mission without notes is a plain line, nothing to unfold.
+  await expect(page.locator(".sh-cal-entry").first().locator("details")).toHaveCount(1);
+  expectNoErrors(errors);
+});
+
+test("a logged month exports on its own as Markdown, notes under their missions", async ({ page }) => {
+  const errors = watchErrors(page);
+  const c = fixture("kitchen-sink-final");
+  const month = { ...oldMonth(), sector_actions: "Bribed the harbourmaster",
+    mission_notes: { "Dockside heist": "Fence shorted us.\nOwe Rico a favour." } };
+  c.play.calendar = { start: { month: 1, year: 2080 }, months_elapsed: 1, entries: [month] };
+  await openNotes(page, c);
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    domClick(page.locator(".sh-cal-entry").first().locator("button", { hasText: "Export" })),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/-January-2080\.md$/);
+  const md = require("fs").readFileSync(await download.path(), "utf8");
+  expect(md).toMatch(/^# January 2080: /);
+  expect(md).toContain("## Missions");
+  expect(md).toMatch(/- \*\*Dockside heist\*\* \(.*500\)\n  Fence shorted us\.  \n  Owe Rico a favour\./);
+  expect(md).toContain("- **Courier run**");
+  expect(md).toContain("## Sector actions\n\n- Bribed the harbourmaster");
   expectNoErrors(errors);
 });

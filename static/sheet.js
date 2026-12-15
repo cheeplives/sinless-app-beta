@@ -200,6 +200,7 @@ let poolTempOpen = new Set();
 let assetBoxesOpen = new Set();
 let imagesCollapsed = false;  // Images section folded shut on the Notes tab
 let calendarCollapsed = false;  // Calendar section folded shut on the Notes tab
+const missionNotesOpen = new Set(); // logged missions whose notes are unfolded (entry id + name)
 // Drones/Vehicles cards on the Rigging tab (#87 follow-up). `null` means "the
 // player hasn't touched this" -- the card then defaults to collapsed when
 // nothing of that kind is owned and open once something is, tracking
@@ -9132,8 +9133,20 @@ function calendarEntryRow(entry, undoable, ro) {
     return el("div", { class: "sh-cal-prose" },
       el("span", { class: "sh-cal-key" }, "Missions"),
       el("div", {}, ...t.split("\n").map(l => l.trim()).filter(Boolean)
-        .map(l => el("div", {}, l,
-          notes[l] ? el("div", { class: "sub sh-cal-mission-notes" }, notes[l]) : null))));
+        .map(l => {
+          if (!notes[l]) return el("div", {}, l);
+          // Folded by default so a long write-up doesn't push the rest of the
+          // log down; which ones are open is remembered across re-renders.
+          const key = `${entry.id}\u0000${l}`;
+          const box = el("details", { class: "sh-cal-mission-fold",
+              ...(missionNotesOpen.has(key) ? { open: "" } : {}) },
+            el("summary", {}, l),
+            el("div", { class: "sub sh-cal-mission-notes" }, notes[l]));
+          box.addEventListener("toggle", () => {
+            if (box.open) missionNotesOpen.add(key); else missionNotesOpen.delete(key);
+          });
+          return box;
+        })));
   };
   return el("div", { class: "sh-cal-entry" },
     el("div", { class: "sh-cal-entry-head" },
@@ -9141,6 +9154,9 @@ function calendarEntryRow(entry, undoable, ro) {
       el("span", { class: "sh-cal-entry-btns" },
         // Any logged month, not just the newest (#94) -- unlike Undo this
         // touches no ordering, it only revises notes and re-nets awards.
+        el("button", { class: "btn small",
+          title: "Download this month as Markdown, for Scabard or another campaign tracker",
+          onclick: () => exportCalendarEntry(entry) }, "Export"),
         ro ? null : el("button", { class: "btn small",
           title: "Edit this month's notes and awards",
           onclick: () => editCalendarEntry(entry) }, "Edit"),
@@ -16042,6 +16058,82 @@ function poolEffectsPanel({ after = null } = {}) {
     }
   }
   return card;
+}
+
+/* One logged month as Markdown, for pasting into Scabard (or any campaign
+ * tracker) as a session log. Its own file rather than part of the character
+ * write-up: the tracker wants one entry per month, and md-import never reads
+ * this, so the format is free to suit a reader. */
+function exportCalendarEntry(entry) {
+  const md = buildCalendarEntryMarkdown(entry);
+  const safe = s => String(s || "").replace(/[^\w-]+/g, "-");
+  downloadBlob(new Blob([md], { type: "text/markdown" }),
+    `${safe(CHAR.name || "character")}-${safe(calendarLabel(entry))}.md`);
+}
+
+function buildCalendarEntryMarkdown(entry) {
+  const L = [];
+  const lines = text => String(text || "").split("\n").map(l => l.trim()).filter(Boolean);
+  const notes = entry.mission_notes || {};
+  const awardOf = name => (entry.awards || []).find(a => a.mission === name);
+  const awardText = a => [a.kismet ? `${a.kismet} Kismet` : null,
+                          a.cash ? fmt(a.cash) : null].filter(Boolean).join(", ");
+
+  L.push(`# ${calendarLabel(entry)}: ${CHAR.name || "Unnamed"}`);
+  L.push("");
+
+  const missions = lines(entry.missions);
+  if (missions.length) {
+    L.push("## Missions");
+    L.push("");
+    for (const m of missions) {
+      const a = awardOf(m);
+      const paid = a ? awardText(a) : "";
+      L.push(`- **${m}**${paid ? ` (${paid})` : ""}`);
+      // Indented under its bullet so the note stays part of that mission's item.
+      for (const n of lines(notes[m])) L.push(`  ${n}  `);
+    }
+    L.push("");
+  }
+  const sectors = lines(entry.sector_actions);
+  if (sectors.length) {
+    L.push("## Sector actions");
+    L.push("");
+    for (const s of sectors) L.push(`- ${s}`);
+    L.push("");
+  }
+
+  const upkeep = [];
+  const ls = entry.lifestyle || {};
+  if (ls.name) {
+    upkeep.push(`**Lifestyle**: ${ls.name}`
+      + (ls.bought ? ` (bought a month for ${fmt(ls.cost || 0)})`
+        : ls.spent_month ? " (1 month spent)" : " (no months to spend)"));
+  }
+  if ((entry.ammo || []).length) {
+    upkeep.push(`**Ammunition**: ${entry.ammo
+      .map(a => `${a.name} ×${a.used}${a.fa ? " (FA)" : ""}`).join(", ")}`);
+  }
+  if (entry.familiar_kismet)
+    upkeep.push(`**Familiar**: ${entry.familiar_kismet.name}, ${entry.familiar_kismet.kismet} Kismet`);
+  if (entry.lifespan)
+    upkeep.push(`**Replicant lifespan**: ${entry.lifespan.from} to ${entry.lifespan.to} months`);
+  if (upkeep.length) {
+    L.push("## Upkeep");
+    L.push("");
+    for (const u of upkeep) L.push(`- ${u}`);
+    L.push("");
+  }
+
+  const totalK = (entry.awards || []).reduce((n, a) => n + (a.kismet || 0), 0)
+    + ((entry.familiar_kismet || {}).kismet || 0);
+  const totalC = (entry.awards || []).reduce((n, a) => n + (a.cash || 0), 0);
+  if (totalK || totalC) {
+    L.push(`**Earned this month**: ${[totalK ? `${totalK} Kismet` : null,
+                                     totalC ? fmt(totalC) : null].filter(Boolean).join(", ")}`);
+    L.push("");
+  }
+  return L.join("\n").replace(/\n+$/, "") + "\n";
 }
 
 /* ------------------------------------------------ markdown export (scabard.com) */
