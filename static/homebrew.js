@@ -565,7 +565,7 @@ function hbDistinct(tableKey, col) {
   const seen = new Set();
   for (const row of DATA_BUNDLE.tables[tableKey] || [])
     if (row[col] != null && String(row[col]).trim() !== "") seen.add(String(row[col]));
-  return [...seen].sort();
+  return [...seen].sort(RULES.compareNames);
 }
 
 /* ---- pack state ---------------------------------------------------------- */

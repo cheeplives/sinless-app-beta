@@ -40,7 +40,7 @@ function listCharacters() {
     const key = localStorage.key(i);
     if (key && key.startsWith(prefix)) names.push(key.slice(prefix.length));
   }
-  return names.sort();
+  return names.sort(RULES.compareNames);
 }
 
 /** The exact string sitting in a character's slot, or null if the slot is empty.

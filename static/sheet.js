@@ -8151,8 +8151,7 @@ function conditionTrack(label, max, get, set) {
  */
 function activeSpells() { return (CHAR.play && CHAR.play.active_spells) || []; }
 /* Spells listed A–Z by name (the Magic tab's lists). */
-const bySpellName = (a, b) => String(a.name || "").localeCompare(String(b.name || ""),
-  undefined, { sensitivity: "base", numeric: true });
+const bySpellName = (a, b) => RULES.compareNames(a.name, b.name);
 
 /* The three skills a cast can be rolled on. Nothing in the spells table names a
  * skill — there is no column for it, and School ("Incantor", "Mentalism", …)
@@ -9807,7 +9806,7 @@ function poolSkillList(pool) {
   const names = Object.entries(DATA.skills)
     .filter(([, meta]) => meta.pool === pool)
     .map(([name]) => name)
-    .sort((a, b) => (CALC.skills[b].final - CALC.skills[a].final) || a.localeCompare(b));
+    .sort((a, b) => (CALC.skills[b].final - CALC.skills[a].final) || RULES.compareNames(a, b));
   const box = el("div", { class: `sh-poolskills ${pool.toLowerCase()}` },
     el("h4", {}, `${pool} skills`));
   const t = el("table", { class: "sh-skilltable" });
@@ -9848,7 +9847,7 @@ function shSkills(body) {
   const ro = !!(activeTabObj() && activeTabObj().readonly);
   const maList = CALC.martial_arts || [];
   const unarmedRank = (CALC.skills["Unarmed Combat"] || { points: 0 }).points;
-  const allMaStyles = [...new Set(DATA.tables.martial_arts.map(r => r.Style))].sort();
+  const allMaStyles = [...new Set(DATA.tables.martial_arts.map(r => r.Style))].sort(RULES.compareNames);
   const usedMaStyles = new Set(maList.map(m => m.style));
 
   const appendMartialArtRows = t => {
@@ -9949,7 +9948,7 @@ function shSkills(body) {
     const shown = new Set(trained.map(([n]) => n));
     const locked = Object.keys(DATA.skills)
       .filter(n => DATA.skills[n].pool === pool && !shown.has(n))
-      .sort();
+      .sort(RULES.compareNames);
     // One table, not a trained list plus a separate fold: every skill in the
     // pool belongs on this card, trained first (rollable, sorted by rating),
     // then Martial Arts (Brawn only), then everything untrained at the
@@ -10200,7 +10199,7 @@ function shKismet(body) {
       }, atCap ? "cap 6" : `+1 (${cost})`)));
   }
   const untrained = Object.keys(DATA.skills)
-    .filter(n => CALC.skills[n].points === 0).sort();
+    .filter(n => CALC.skills[n].points === 0).sort(RULES.compareNames);
   const learnSel = el("select", {},
     el("option", { value: "" }, "Learn new skill…"),
     ...untrained.map(n => el("option", {}, n)));
@@ -10325,7 +10324,7 @@ function shKismet(body) {
         },
       }, atCap ? "cap 6" : `+1 (${cost})`)));
   }
-  const untrainedRituals = ritualNames.filter(n => (CALC.ritual_skills[n] || 0) === 0).sort();
+  const untrainedRituals = ritualNames.filter(n => (CALC.ritual_skills[n] || 0) === 0).sort(RULES.compareNames);
   const learnRitualSel = el("select", {},
     el("option", { value: "" }, "Learn new ritual…"),
     ...untrainedRituals.map(n => el("option", {}, n)));
@@ -10352,7 +10351,7 @@ function shKismet(body) {
   const maBox = el("div", {}, el("h4", { class: "sh-h4" }, "Martial arts"));
   const maUnarmed = (CALC.skills["Unarmed Combat"] || { points: 0 }).points;
   const maOwned = CALC.martial_arts || [];
-  const maStyles = [...new Set(DATA.tables.martial_arts.map(r => r.Style))].sort();
+  const maStyles = [...new Set(DATA.tables.martial_arts.map(r => r.Style))].sort(RULES.compareNames);
   if (!maOwned.length) maBox.append(el("p", { class: "hint" }, "No styles trained yet."));
   for (const ma of maOwned) {
     const maCap = ma.rank >= SKILL_KISMET_CAP || ma.rank >= maUnarmed;
@@ -11783,7 +11782,7 @@ function gearShopSections() {
     note: "General gear pays face value — the heritage surcharge is on weapons, armor and chrome only.",
     groups: () => Object.entries(
       DATA.tables.misc_gear.reduce((acc, r) => (((acc[r.Class || "Gear"] ??= []).push(r)), acc), {}))
-      .sort(([a], [b]) => a.localeCompare(b))
+      .sort(([a], [b]) => RULES.compareNames(a, b))
       .map(([cls, rows]) => ({
         label: cls,
         items: rows.map(r => ({ name: r.Item, cost: Math.round((+r.Cost || 0) * gearMult),
@@ -12199,7 +12198,7 @@ function shGear(body) {
     const row = DATA.tables.misc_gear.find(x => x.Item === en.ref.name) || {};
     return { en, row, cls: row.Class || "Gear" };
   });
-  const gearCats = [...new Set(gearEntries.map(e => e.cls))].sort((a, b) => a.localeCompare(b));
+  const gearCats = [...new Set(gearEntries.map(e => e.cls))].sort(RULES.compareNames);
   const gt = el("table");
   gt.append(el("tr", {}, el("th", {}, "Item"), el("th", { class: "num" }, "Qty"),
     el("th", { class: "num" }, "Weight"),
@@ -12479,7 +12478,7 @@ function augmentShopSections() {
       };
       return Object.entries(
         DATA.tables.augments.reduce((acc, r) => (((acc[r.Type || "Augment"] ??= []).push(r)), acc), {}))
-        .sort(([a], [b]) => a.localeCompare(b))
+        .sort(([a], [b]) => RULES.compareNames(a, b))
         .map(([type, rows]) => ({
           label: type,
           items: rows.map(r => {
@@ -12626,7 +12625,7 @@ function shAugments(body) {
   });
   const types = Object.keys(byType).sort((a, b) => {
     const ia = AUG_TYPE_ORDER.indexOf(a), ib = AUG_TYPE_ORDER.indexOf(b);
-    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || RULES.compareNames(a, b);
   });
   const augmentRow = ({ ref: a, inPlay, arr, i: augIndex }) => {
     const r = DATA.tables.augments.find(x => x.Name === a.name) || {};
@@ -12663,7 +12662,7 @@ function shAugments(body) {
     if (isSkillsoft) {
       target = el("select", { onchange: async e => { a.target = e.target.value; await playChangedRecalc(); } },
         el("option", { value: "" }, "Skill…"),
-        ...Object.keys(DATA.skills).sort().map(x => el("option", {}, x)));
+        ...Object.keys(DATA.skills).sort(RULES.compareNames).map(x => el("option", {}, x)));
       target.value = a.target || "";
       const isSlotted = a.slotted !== false;
       const atCap = !isSlotted && slottedSkillsoftCount >= chipjackCount;
@@ -12955,7 +12954,7 @@ function magicShopSections() {
           && (type === "Archmage" || !CHAR.magic.school || r.School === CHAR.magic.school));
         return Object.entries(
           learnable.reduce((acc, r) => (((acc[r.School || "Spells"] ??= []).push(r)), acc), {}))
-          .sort(([a], [b]) => a.localeCompare(b))
+          .sort(([a], [b]) => RULES.compareNames(a, b))
           .map(([school, rows]) => ({
             label: school,
             items: rows.map(r => ({ name: r.Name,
@@ -13229,7 +13228,7 @@ function shMagic(body) {
         } },
           el("option", { value: "" }, "Choose target…"),
           ...(needsAttr ? ATTR_ABBR.map(([full]) => full)
-                        : Object.keys(DATA.skills).sort()).map(x => el("option", {}, x)));
+                        : Object.keys(DATA.skills).sort(RULES.compareNames)).map(x => el("option", {}, x)));
         targetCtl.value = p.target || "";
       }
       // Amps pay half the listed ZP — show both numbers so the listed cost
@@ -13703,7 +13702,7 @@ function deckingShopSections() {
       return Object.entries(byType)
         .sort(([a], [b]) => (a === RULES.HACKING_PROGRAM_CATEGORY ? -1 : 0)
                           - (b === RULES.HACKING_PROGRAM_CATEGORY ? -1 : 0)
-                          || a.localeCompare(b))
+                          || RULES.compareNames(a, b))
         .map(([label, rows]) => ({
           label,
           items: rows.map(pr => ({
