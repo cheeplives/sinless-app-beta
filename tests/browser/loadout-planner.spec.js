@@ -81,3 +81,75 @@ test("a shared, read-only view has no planner button", async ({ page }) => {
   await expect(page.locator(".sh-loadout")).toBeVisible();
   await expect(page.locator("#plan-loadout")).toHaveCount(0);
 });
+
+test("presets save an exact list, swap from the Overview, and skip what is gone", async ({ page }) => {
+  const errors = watchErrors(page);
+  await openWith(page, [kitted()]);
+  await domClick(page.locator("#plan-loadout"));
+  const dlg = page.locator(".mount-modal");
+
+  // "Assault" is the loadout as it stands.
+  await page.getByLabel("New preset name").fill("Assault");
+  await domClick(dlg.getByRole("button", { name: "Save as preset" }));
+  await expect(dlg.locator(".sh-preset-row")).toContainText("in use");
+
+  // "Stealth": taser in, rifle and grenades out, plate instead of leathers.
+  await page.getByLabel("Take Ares TAG-1 Taser").check();
+  await page.getByLabel("Take Kalishnikov A-80").uncheck();
+  await page.getByLabel("Take Explosive Grenade").uncheck();
+  await page.getByLabel("Wear Tactical Plate").check();
+  await page.getByLabel("New preset name").fill("Stealth");
+  await domClick(dlg.getByRole("button", { name: "Save as preset" }));
+  await page.keyboard.press("Escape");
+
+  // Buy something new after both were saved: an exact list leaves it behind.
+  await page.evaluate(async () => {
+    CHAR.play.purchases.gear.push({ name: "Bliss", qty: 1 });
+    await playChangedRecalc();
+  });
+  const picker = page.getByLabel("Loadout preset");
+  await expect(picker.locator("option:checked")).toHaveText("Custom");
+  await picker.selectOption({ label: "Assault" });
+  await expect(page.locator(".sh-loadout-packed")).toContainText("Kalishnikov A-80");
+  await expect(page.locator(".sh-packed-left")).toHaveText(
+    "Left behind: Ares TAG-1 Taser · Tactical Plate · Bliss · Bliss.");
+  await expect(picker.locator("option:checked")).toHaveText("Assault");
+
+  await page.getByLabel("Loadout preset").selectOption({ label: "Stealth" });
+  await expect(page.locator(".sh-loadout-packed")).toContainText("Ares TAG-1 Taser");
+  expect(await page.evaluate(() => ({
+    rifle: allWeapons().find(w => w.name === "Kalishnikov A-80").equipped,
+    plate: allArmor().find(a => a.name === "Tactical Plate").active,
+    leathers: allArmor().find(a => a.name === "Heavy leathers").active,
+  }))).toEqual({ rifle: false, plate: true, leathers: false });
+
+  // Sell the taser: Stealth still applies and says what it skipped.
+  await page.evaluate(async () => {
+    const kit = kitOf("weapons");
+    kit.splice(kit.findIndex(w => w.name === "Ares TAG-1 Taser"), 1);
+    applyLoadoutPreset(loadoutPresets().find(p => p.name === "Stealth"));
+    await playChangedRecalc();
+  });
+  await expect(page.locator(".sh-loadout .sh-preset-notice"))
+    .toContainText("Stealth: Ares TAG-1 Taser not owned, skipped.");
+
+  // Saved on the character and back after a reload.
+  await page.reload();
+  await expect(page.getByLabel("Loadout preset").locator("option")).toHaveText(["Custom", "Assault", "Stealth"]);
+  expectNoErrors(errors);
+});
+
+test("a preset can be renamed and deleted without touching gear", async ({ page }) => {
+  await openWith(page, [kitted()]);
+  await domClick(page.locator("#plan-loadout"));
+  const dlg = page.locator(".mount-modal");
+  await page.getByLabel("New preset name").fill("Medic run");
+  await domClick(dlg.getByRole("button", { name: "Save as preset" }));
+  page.once("dialog", d => d.accept("Patch-up"));
+  await domClick(dlg.getByRole("button", { name: "Rename" }));
+  await expect(dlg.locator(".sh-preset-row b")).toHaveText("Patch-up");
+  page.once("dialog", d => d.accept());
+  await domClick(dlg.getByRole("button", { name: "Delete Patch-up" }));
+  await expect(dlg.locator(".sh-preset-row")).toHaveCount(0);
+  expect(await page.evaluate(() => allWeapons().find(w => w.name === "Katana").equipped)).toBe(true);
+});

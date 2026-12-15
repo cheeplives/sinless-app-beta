@@ -6576,6 +6576,162 @@ function packedColumn(box, { equippedWeapons, emptyStacks, weaponsAll, armorAll,
  * The totals at the top are carriedLoad() and concealSummary(), the same
  * numbers the Gear tab and the Overview print. Ammo isn't listed: it rides
  * with the guns, and the Overview counts it by uses owned. */
+/* Loadout presets: named snapshots of what the planner picks (which weapons,
+ * armor, gear, decks, drones and vehicles are taken, stack counts, and which
+ * weapon is in which hand), kept on CHAR.play.loadout_presets. A character
+ * without the field has no presets and nothing else changes.
+ *
+ * A preset is an EXACT list (player ruling): applying one takes what it names,
+ * as far as the character still owns it, and leaves everything else behind,
+ * including anything bought after the preset was saved. Ammo is not part of a
+ * preset, the same as it is not part of the planner.
+ *
+ * Entries are matched by name and by position among same-named entries (the
+ * nth "Ares Predator"), the way calcRowFor and reconcileKit pair identical
+ * items, because an owned entry carries no id. */
+let loadoutPresetNotice = null;   // what the last apply skipped, shown until the next preset action
+
+function loadoutPresets() { return (CHAR.play && CHAR.play.loadout_presets) || []; }
+
+function presetIsAmmo(g) {
+  return ((DATA.tables.misc_gear.find(r => r.Item === g.name) || {}).Class || "").startsWith("Ammo");
+}
+function presetNth(list, x) { return list.filter(e => e.name === x.name).indexOf(x); }
+const PRESET_UNITS = () => [["decks", allDecks()], ["drones", allDrones()], ["vehicles", allVehicles()]];
+
+function loadoutSnapshot() {
+  const ws = allWeapons(), as = allArmor(), gs = allGear();
+  return {
+    weapons: ws.filter(weaponOnPerson).map(w => ({ name: w.name, nth: presetNth(ws, w),
+      qty: carriedQty(w), hand: Number.isInteger(w.hand) ? w.hand : null })),
+    armor: as.filter(a => a.active !== false).map(a => ({ name: a.name, nth: presetNth(as, a) })),
+    gear: gs.filter(g => !presetIsAmmo(g) && carriedQty(g) > 0)
+      .map(g => ({ name: g.name, nth: presetNth(gs, g), qty: carriedQty(g) })),
+    units: PRESET_UNITS().flatMap(([table, list]) => list.filter(u => u.carried !== false)
+      .map(u => ({ table, name: u.name, nth: presetNth(list, u) }))),
+  };
+}
+
+/* The preset whose list is exactly what's carried now, or null. */
+function matchingPreset() {
+  const now = JSON.stringify(loadoutSnapshot());
+  return loadoutPresets().find(p => JSON.stringify(p.items) === now) || null;
+}
+
+function saveLoadoutPreset(name, existing) {
+  const items = loadoutSnapshot();
+  if (existing) { existing.items = items; return existing; }
+  const list = (CHAR.play.loadout_presets = CHAR.play.loadout_presets || []);
+  const same = list.find(p => p.name.toLowerCase() === name.toLowerCase());
+  if (same) { same.items = items; return same; }
+  const p = { name, items };
+  list.push(p);
+  return p;
+}
+
+/* Set every owned item to taken or left per the preset. Returns the names it
+ * couldn't take: not owned any more, or a stack used down to nothing. */
+function applyLoadoutPreset(p) {
+  const it = p.items || {};
+  const missing = [], empty = [];
+  const take = (list, saved, set) => {
+    const used = new Set();
+    list.forEach(x => {
+      const nth = presetNth(list, x);
+      const s = (saved || []).find(s => s.name === x.name && s.nth === nth);
+      if (s) used.add(s);
+      set(x, s);
+    });
+    (saved || []).forEach(s => { if (!used.has(s)) missing.push(s.name); });
+  };
+  take(allWeapons(), it.weapons, (w, s) => {
+    w.equipped = !!s;
+    w.hand = s ? s.hand : null;
+    const thrown = (DATA.tables.weapons.find(r => r.Weapon === w.name) || {}).Type === "Thrown";
+    if (s && thrown) {
+      setCarriedQty(w, s.qty);
+      if (ownedQty(w) === 0) empty.push(w.name);
+    }
+  });
+  take(allArmor(), it.armor, (a, s) => { a.active = !!s; });
+  const gear = allGear().filter(g => !presetIsAmmo(g));
+  take(gear, it.gear, (g, s) => {
+    setCarriedQty(g, s ? s.qty : 0);
+    if (s && ownedQty(g) === 0) empty.push(g.name);
+  });
+  for (const [table, list] of PRESET_UNITS())
+    take(list, (it.units || []).filter(u => u.table === table), (u, s) => { u.carried = !!s; });
+  const bits = [];
+  if (missing.length) bits.push(`${missing.join(" · ")} not owned, skipped`);
+  if (empty.length) bits.push(`${empty.join(" · ")}: none left`);
+  loadoutPresetNotice = bits.length ? `${p.name}: ${bits.join(". ")}.` : null;
+}
+
+/* The preset dropdown on the Overview's loadout header. */
+function presetPicker() {
+  const list = loadoutPresets();
+  if (!list.length) return null;
+  const cur = matchingPreset();
+  const sel = el("select", { class: "sh-fire-sel", id: "loadout-preset",
+      "aria-label": "Loadout preset", title: "Swap to a saved loadout",
+      onchange: async e => {
+        const p = list[+e.target.value];
+        if (!p) return;
+        applyLoadoutPreset(p);
+        await playChangedRecalc();
+      } },
+    cur ? null : el("option", { value: "", selected: 1 }, "Custom"),
+    ...list.map((p, i) => el("option", { value: String(i),
+      ...(cur === p ? { selected: 1 } : {}) }, p.name)));
+  return el("label", { class: "sub sh-preset-pick" }, el("span", {}, "Preset"), sel);
+}
+
+/* The planner's preset section: one row per preset (Apply, Update, Rename,
+ * delete) and a name box to save what's picked now as a new one. */
+function presetSection(refresh) {
+  const changed = async () => { await playChangedRecalc(); refresh(); };
+  const list = loadoutPresets();
+  const cur = matchingPreset();
+  const box = el("div", { class: "sh-presets" }, el("div", { class: "k" }, "Presets"));
+  list.forEach((p, i) => box.append(el("div", { class: "sh-preset-row" },
+    el("b", {}, p.name), cur === p ? el("span", { class: "sh-tag" }, "in use") : null,
+    el("span", { class: "sh-preset-sp" }),
+    el("button", { class: "btn small", title: `Take exactly what ${p.name} lists`,
+      onclick: async () => { applyLoadoutPreset(p); await changed(); } }, "Apply"),
+    el("button", { class: "btn small", title: `Save what's picked now into ${p.name}`,
+      onclick: async () => { saveLoadoutPreset(p.name, p); loadoutPresetNotice = null; await changed(); } },
+      "Update"),
+    el("button", { class: "btn small", title: `Rename ${p.name}`,
+      onclick: async () => {
+        const n = (prompt("New name for this preset:", p.name) || "").trim();
+        if (!n || n === p.name) return;
+        p.name = n; await changed();
+      } }, "Rename"),
+    el("button", { class: "row-del", title: `Delete ${p.name}`, "aria-label": `Delete ${p.name}`,
+      onclick: async () => {
+        if (!confirm(`Delete the preset "${p.name}"? Your gear is not touched.`)) return;
+        list.splice(i, 1); await changed();
+      } }, "✕"))));
+  const input = el("input", { type: "text", class: "sh-preset-name", maxlength: "40",
+    placeholder: "Name, such as Stealth", "aria-label": "New preset name" });
+  const save = async () => {
+    const n = input.value.trim() || `Preset ${list.length + 1}`;
+    saveLoadoutPreset(n);
+    loadoutPresetNotice = null;
+    await changed();
+  };
+  input.addEventListener("keydown", e => { if (e.key === "Enter") save(); });
+  box.append(el("div", { class: "sh-preset-new" }, input,
+    el("button", { class: "btn-add", onclick: save,
+      title: "Save what's picked below as a preset you can swap back to" }, "Save as preset")));
+  if (!list.length)
+    box.append(el("p", { class: "hint" },
+      "Pick what to take below, then save it. A preset is an exact list: applying it leaves "
+      + "behind anything it doesn't name, including gear bought later."));
+  if (loadoutPresetNotice) box.append(el("p", { class: "hint sh-preset-notice" }, loadoutPresetNotice));
+  return box;
+}
+
 function openLoadoutPlanner() {
   openSheetModal({
     title: "Plan mission loadout",
@@ -6588,7 +6744,7 @@ function openLoadoutPlanner() {
       const r1 = n => String(Math.round((+n || 0) * 10) / 10);
       const { load, strength, overburdened } = carriedLoad();
       const cs = concealSummary();
-      const out = [];
+      const out = [presetSection(refresh)];
 
       out.push(el("div", { class: "sh-plan-sum" },
         el("div", {}, el("div", { class: "k" }, "Load vs Strength"),
@@ -6693,7 +6849,10 @@ function openLoadoutPlanner() {
             none(), none()))));
 
       if (table.children.length > 1) out.push(table);
-      else out.push(el("p", { class: "hint" }, "Nothing owned yet. Buy equipment on the Gear tab."));
+      else {
+        out.splice(0, 1);          // nothing owned: no presets to make either
+        out.push(el("p", { class: "hint" }, "Nothing owned yet. Buy equipment on the Gear tab."));
+      }
       return out;
     },
   });
@@ -7849,10 +8008,16 @@ function shOverview(body) {
         "Load ", el("b", overburdened ? { class: "bad" } : {}, `${load} / ${strength}`),
         " · Conceal ", el("b", cs.hidden ? {} : { class: "bad" }, `${cs.total} / ${cs.sub}`),
         ` · Armor ${CALC.combat.ballistic_armor}B / ${CALC.combat.impact_armor}I`),
+      ro ? null : presetPicker(),
       ro ? null : el("button", { class: "btn-add", id: "plan-loadout",
         title: "Choose what you take on the mission",
         onclick: () => openLoadoutPlanner() }, "Plan loadout"));
-    body.append(el("div", { class: "card sh-card sh-loadout" }, head,
+    const notice = (!ro && loadoutPresetNotice)
+      ? el("div", { class: "sh-callout warn sh-preset-notice" }, loadoutPresetNotice, " ",
+          el("button", { class: "btn small", onclick: () => { loadoutPresetNotice = null; renderSheet(); } },
+            "Dismiss"))
+      : null;
+    body.append(el("div", { class: "card sh-card sh-loadout" }, head, notice,
       el("div", { class: "sh-loadout-cols" }, loadout, packed)));
   }
 
