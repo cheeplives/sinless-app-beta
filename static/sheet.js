@@ -9125,8 +9125,12 @@ function calendarEntryRow(entry, undoable, ro) {
       el("div", {}, ...t.split("\n").filter(l => l.trim())
         .map(l => el("div", {}, l))));
   };
-  // Missions with their notes underneath. A month with no notes (every month
-  // logged before they existed) renders the same lines it always did.
+  // Missions with their Johnson beside them and their notes underneath. A
+  // month with neither (every month logged before they existed) renders the
+  // same lines it always did.
+  const johnsons = entry.mission_johnsons || {};
+  const missionName = l => johnsons[l]
+    ? [l, el("span", { class: "sub" }, ` · Johnson: ${johnsons[l]}`)] : [l];
   const missionsProse = (text, notes) => {
     const t = String(text || "").trim();
     if (!t) return null;
@@ -9134,13 +9138,13 @@ function calendarEntryRow(entry, undoable, ro) {
       el("span", { class: "sh-cal-key" }, "Missions"),
       el("div", {}, ...t.split("\n").map(l => l.trim()).filter(Boolean)
         .map(l => {
-          if (!notes[l]) return el("div", {}, l);
+          if (!notes[l]) return el("div", {}, ...missionName(l));
           // Folded by default so a long write-up doesn't push the rest of the
           // log down; which ones are open is remembered across re-renders.
           const key = `${entry.id}\u0000${l}`;
           const box = el("details", { class: "sh-cal-mission-fold",
               ...(missionNotesOpen.has(key) ? { open: "" } : {}) },
-            el("summary", {}, l),
+            el("summary", {}, ...missionName(l)),
             el("div", { class: "sub sh-cal-mission-notes" }, notes[l]));
           box.addEventListener("toggle", () => {
             if (box.open) missionNotesOpen.add(key); else missionNotesOpen.delete(key);
@@ -9172,26 +9176,32 @@ function calendarEntryRow(entry, undoable, ro) {
       el("span", { class: "sh-cal-key" }, k), el("div", { class: "sub" }, v))));
 }
 
-/* Notes on a mission: what happened on the run. Kept on the month as
-   entry.mission_notes, keyed by mission name the same way awards are, and
-   optional: a month logged before notes existed has none and shows exactly as
-   it did. The box writes into the same per-line holder as the award numbers,
-   so it rides the same "kept by line index while you type" rule. */
+/* Who hired you and what happened on the run. Kept on the month as
+   entry.mission_johnsons and entry.mission_notes, keyed by mission name the
+   same way awards are, and optional: a month logged before they existed has
+   neither and shows exactly as it did. The boxes write into the same per-line
+   holder as the award numbers, so they ride the same "kept by line index while
+   you type" rule. */
 function missionNoteBox(line, holder) {
+  const johnson = el("input", { type: "text", class: "sh-cal-mission-johnson",
+    placeholder: "Johnson", "aria-label": `${line} Johnson`,
+    oninput: e => { holder.johnson = e.target.value; } });
+  johnson.value = holder.johnson || "";
   const ta = el("textarea", { class: "sh-cal-mission-note", rows: "2",
     placeholder: "What happened on this mission…", "aria-label": `${line} notes`,
     oninput: e => { holder.note = e.target.value; } });
   ta.value = holder.note || "";
-  return ta;
+  return el("div", { class: "sh-cal-mission-extra" }, johnson, ta);
 }
-function collectMissionNotes(lines, values) {
+function collectMissionField(lines, values, key) {
   const out = {};
   lines.forEach((mission, i) => {
-    const note = String((values[i] || {}).note || "").trim();
-    if (note) out[mission] = note;
+    const text = String((values[i] || {})[key] || "").trim();
+    if (text) out[mission] = text;
   });
   return out;
 }
+const collectMissionNotes = (lines, values) => collectMissionField(lines, values, "note");
 
 /* The month-end dialog. Resolves to what the player chose, or null — nothing is
    written here, so cancelling really is free (promptDisposal's contract). */
@@ -9324,7 +9334,7 @@ function promptTimePasses(from, to) {
       // so a block of sector actions in between reads as if the awards belonged
       // to those instead.
       el("div", { class: "sh-cal-block" },
-        el("div", { class: "sh-cal-legend" }, "Awards and notes, by mission"), awardRows),
+        el("div", { class: "sh-cal-legend" }, "Awards, Johnson and notes, by mission"), awardRows),
       el("div", { class: "sh-cal-block" },
         el("div", { class: "sh-cal-legend" }, "Sector actions taken"), sectors),
       lsBlock, ammoBlock,
@@ -9344,6 +9354,7 @@ function promptTimePasses(from, to) {
               cash: Math.max(0, (awardValues[i] || {}).cash || 0) }))
               .filter(a => a.kismet || a.cash),
             mission_notes: collectMissionNotes(missionLines(), awardValues),
+            mission_johnsons: collectMissionField(missionLines(), awardValues, "johnson"),
             lifestyle: kind === "spend" ? { action: "spend", name }
               : kind === "buy" ? { action: "buy", name: buySel.value }
               : { action: "squatter", name: "Squatter" },
@@ -9379,6 +9390,8 @@ async function runTimePasses() {
     lifestyle: null, ammo: [], awards: [], lifespan: null };
   if (result.mission_notes && Object.keys(result.mission_notes).length)
     entry.mission_notes = result.mission_notes;
+  if (result.mission_johnsons && Object.keys(result.mission_johnsons).length)
+    entry.mission_johnsons = result.mission_johnsons;
 
   // --- lifestyle. A bought month is added and then spent, as two ledger rows:
   // that is what actually happens, it reuses the ledger's own undo kinds, and
@@ -9561,6 +9574,7 @@ function editCalendarEntry(entry) {
         awardValues[i] = existing ? { kismet: existing.kismet || 0, cash: existing.cash || 0 }
                                    : { kismet: 0, cash: 0 };
         awardValues[i].note = (entry.mission_notes || {})[line] || "";
+        awardValues[i].johnson = (entry.mission_johnsons || {})[line] || "";
       }
       const at = awardValues[i];
       const num = (key, min) => {
@@ -9580,7 +9594,7 @@ function editCalendarEntry(entry) {
 
   openSheetModal({
     title: `Edit ${calendarLabel(entry)}`,
-    sub: "Missions, notes and awards only — the lifestyle month, ammunition and lifespan "
+    sub: "Missions, Johnsons, notes and awards only — the lifestyle month, ammunition and lifespan "
       + "this month already spent are not reopened here.",
     build: (refresh, close) => {
       renderAwards();
@@ -9588,7 +9602,7 @@ function editCalendarEntry(entry) {
         el("div", { class: "sh-cal-block" },
           el("div", { class: "sh-cal-legend" }, "Missions taken"), missions),
         el("div", { class: "sh-cal-block" },
-          el("div", { class: "sh-cal-legend" }, "Awards and notes, by mission"), awardRows),
+          el("div", { class: "sh-cal-legend" }, "Awards, Johnson and notes, by mission"), awardRows),
         el("div", { class: "sh-cal-block" },
           el("div", { class: "sh-cal-legend" }, "Sector actions taken"), sectors),
         el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-top:14px" },
@@ -9634,6 +9648,9 @@ function editCalendarEntry(entry) {
             const notes = collectMissionNotes(missionLines(), awardValues);
             if (Object.keys(notes).length) entry.mission_notes = notes;
             else delete entry.mission_notes;
+            const johnsons = collectMissionField(missionLines(), awardValues, "johnson");
+            if (Object.keys(johnsons).length) entry.mission_johnsons = johnsons;
+            else delete entry.mission_johnsons;
             close();
             await playChangedRecalc();
           } }, "Save changes"),
@@ -16090,7 +16107,9 @@ function buildCalendarEntryMarkdown(entry) {
       const a = awardOf(m);
       const paid = a ? awardText(a) : "";
       L.push(`- **${m}**${paid ? ` (${paid})` : ""}`);
-      // Indented under its bullet so the note stays part of that mission's item.
+      // Indented under its bullet so these stay part of that mission's item.
+      const johnson = (entry.mission_johnsons || {})[m];
+      if (johnson) L.push(`  Johnson: ${johnson}  `);
       for (const n of lines(notes[m])) L.push(`  ${n}  `);
     }
     L.push("");

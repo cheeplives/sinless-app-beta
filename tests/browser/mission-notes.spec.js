@@ -97,3 +97,37 @@ test("a logged month exports on its own as Markdown, notes under their missions"
   expect(md).toContain("## Sector actions\n\n- Bribed the harbourmaster");
   expectNoErrors(errors);
 });
+
+test("each mission can name the Johnson who hired you, and old months have none", async ({ page }) => {
+  const errors = watchErrors(page);
+  const c = fixture("kitchen-sink-final");
+  c.play.calendar = { start: { month: 1, year: 2080 }, months_elapsed: 1, entries: [oldMonth()] };
+  await openNotes(page, c);
+  const entry = page.locator(".sh-cal-entry").first();
+  await expect(entry).not.toContainText("Johnson");
+
+  await domClick(entry.locator("button", { hasText: "Edit" }));
+  await expect(page.getByLabel("Dockside heist Johnson")).toHaveValue("");
+  await page.getByLabel("Courier run Johnson").fill("Mr. Black");
+  await domClick(page.locator("button", { hasText: "Save changes" }));
+  await expect(entry).toContainText("Courier run · Johnson: Mr. Black");
+  const saved = await page.evaluate(() => CHAR.play.calendar.entries[0]);
+  expect(saved.mission_johnsons).toEqual({ "Courier run": "Mr. Black" });
+  expect("mission_notes" in saved).toBe(false);
+  expect(saved.awards).toEqual(oldMonth().awards);
+
+  const md = await page.evaluate(() => buildCalendarEntryMarkdown(CHAR.play.calendar.entries[0]));
+  expect(md).toContain("- **Courier run**\n  Johnson: Mr. Black  ");
+
+  // Time passes takes one too.
+  await page.evaluate(() => { CHAR.play.calendar.entries = []; CHAR.play.calendar.months_elapsed = 0; renderSheet(); });
+  await domClick(page.locator("button", { hasText: "Time passes" }));
+  const modal = page.locator(".sh-cal-modal");
+  await modal.locator("textarea").first().fill("Rooftop extraction");
+  await modal.getByLabel("Rooftop extraction Johnson").fill("Ms. Grey");
+  await modal.locator('input[type="radio"]:not([disabled])').last().check();
+  await domClick(modal.locator("button", { hasText: "Advance the month" }));
+  expect(await page.evaluate(() => CHAR.play.calendar.entries[0].mission_johnsons))
+    .toEqual({ "Rooftop extraction": "Ms. Grey" });
+  expectNoErrors(errors);
+});

@@ -1289,7 +1289,9 @@ label.opt input{margin-top:3px}
 .sh-cal-award-row{padding:2px 0}
 .sh-cal-award-row input{width:100%;min-width:0}
 .sh-cal-award-name{overflow-wrap:anywhere;font-size:13px}
-textarea.sh-cal-mission-note,.sh-cal-modal textarea.sh-cal-mission-note{width:100%;min-height:48px;margin:2px 0 8px;font-size:13px}
+textarea.sh-cal-mission-note,.sh-cal-modal textarea.sh-cal-mission-note{width:100%;min-height:48px;margin:0;font-size:13px}
+.sh-cal-mission-extra{margin:2px 0 8px}
+.sh-cal-mission-johnson{width:100%;margin:0 0 4px;font-size:13px}
 .sh-cal-mission-notes{white-space:pre-wrap;margin:0 0 4px;padding-left:12px;color:var(--dim)}
 .sh-cal-mission-fold>summary{cursor:pointer;-webkit-user-select:none;user-select:none}
 .sh-cal-mission-fold>summary:hover{color:var(--manon)}
