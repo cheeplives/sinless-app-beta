@@ -29,8 +29,15 @@ test("a month logged before notes existed still shows, and Edit adds notes to it
   await box.fill("Fence shorted us.\nOwe Rico a favour.");
   await domClick(page.locator("button", { hasText: "Save changes" }));
 
-  await expect(entry.locator(".sh-cal-mission-notes")).toHaveCount(1);
-  await expect(entry.locator(".sh-cal-mission-notes")).toContainText("Owe Rico a favour.");
+  // Folded shut until the mission name is clicked, and stays open after a re-render.
+  const fold = entry.locator("details.sh-cal-mission-fold");
+  await expect(fold).toHaveCount(1);
+  await expect(fold.locator(".sh-cal-mission-notes")).toBeHidden();
+  await domClick(fold.locator("summary", { hasText: "Dockside heist" }));
+  await expect(fold.locator(".sh-cal-mission-notes")).toBeVisible();
+  await expect(fold.locator(".sh-cal-mission-notes")).toContainText("Owe Rico a favour.");
+  await page.evaluate(() => renderSheet());
+  await expect(page.locator(".sh-cal-entry details.sh-cal-mission-fold").first()).toHaveAttribute("open", "");
   const saved = await page.evaluate(() => CHAR.play.calendar.entries[0]);
   expect(saved.mission_notes).toEqual({ "Dockside heist": "Fence shorted us.\nOwe Rico a favour." });
   // Nothing else on the old month moved: the award is untouched, no new cash.
@@ -65,5 +72,7 @@ test("Time passes saves a note typed beside a mission", async ({ page }) => {
   expect(saved.mission_notes).toEqual({ "Rooftop extraction": "Lost the drone." });
   await expect(page.locator(".sh-cal-entry").first().locator(".sh-cal-mission-notes"))
     .toHaveText("Lost the drone.");
+  // A mission without notes is a plain line, nothing to unfold.
+  await expect(page.locator(".sh-cal-entry").first().locator("details")).toHaveCount(1);
   expectNoErrors(errors);
 });

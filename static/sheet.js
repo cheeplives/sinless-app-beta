@@ -200,6 +200,7 @@ let poolTempOpen = new Set();
 let assetBoxesOpen = new Set();
 let imagesCollapsed = false;  // Images section folded shut on the Notes tab
 let calendarCollapsed = false;  // Calendar section folded shut on the Notes tab
+const missionNotesOpen = new Set(); // logged missions whose notes are unfolded (entry id + name)
 // Drones/Vehicles cards on the Rigging tab (#87 follow-up). `null` means "the
 // player hasn't touched this" -- the card then defaults to collapsed when
 // nothing of that kind is owned and open once something is, tracking
@@ -9132,8 +9133,20 @@ function calendarEntryRow(entry, undoable, ro) {
     return el("div", { class: "sh-cal-prose" },
       el("span", { class: "sh-cal-key" }, "Missions"),
       el("div", {}, ...t.split("\n").map(l => l.trim()).filter(Boolean)
-        .map(l => el("div", {}, l,
-          notes[l] ? el("div", { class: "sub sh-cal-mission-notes" }, notes[l]) : null))));
+        .map(l => {
+          if (!notes[l]) return el("div", {}, l);
+          // Folded by default so a long write-up doesn't push the rest of the
+          // log down; which ones are open is remembered across re-renders.
+          const key = `${entry.id}\u0000${l}`;
+          const box = el("details", { class: "sh-cal-mission-fold",
+              ...(missionNotesOpen.has(key) ? { open: "" } : {}) },
+            el("summary", {}, l),
+            el("div", { class: "sub sh-cal-mission-notes" }, notes[l]));
+          box.addEventListener("toggle", () => {
+            if (box.open) missionNotesOpen.add(key); else missionNotesOpen.delete(key);
+          });
+          return box;
+        })));
   };
   return el("div", { class: "sh-cal-entry" },
     el("div", { class: "sh-cal-entry-head" },
