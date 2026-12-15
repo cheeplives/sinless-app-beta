@@ -42,10 +42,12 @@ if ($method === 'GET') {
       'SELECT p.id, p.name, u.display_name AS owner, p.data,
               UNIX_TIMESTAMP(p.updated_at) AS updated_at
        FROM homebrew_packs p JOIN users u ON u.id = p.user_id
-       WHERE p.is_public = 1 ORDER BY u.display_name, p.name');
+       WHERE p.is_public = 1');
     $st->execute();
+    $rows = $st->fetchAll();
+    sort_rows_by_name($rows, 'owner', 'name');
     $out = [];
-    foreach ($st->fetchAll() as $r) {
+    foreach ($rows as $r) {
       $out[] = ['id' => (int) $r['id'], 'name' => $r['name'], 'owner' => $r['owner'],
                 'item_count' => pack_item_count($r['data']), 'updated_at' => (int) $r['updated_at']];
     }
@@ -68,10 +70,12 @@ if ($method === 'GET') {
   // --- my packs (with data) --------------------------------------------------
   $st = db()->prepare(
     'SELECT id, name, is_public, data, UNIX_TIMESTAMP(updated_at) AS updated_at
-     FROM homebrew_packs WHERE user_id = ? ORDER BY name');
+     FROM homebrew_packs WHERE user_id = ?');
   $st->execute([$uid]);
+  $rows = $st->fetchAll();
+  sort_rows_by_name($rows, 'name');
   $out = [];
-  foreach ($st->fetchAll() as $r) {
+  foreach ($rows as $r) {
     $out[] = ['id' => (int) $r['id'], 'name' => $r['name'], 'is_public' => (bool) $r['is_public'],
               'data' => json_decode($r['data'], true) ?: (object) [], 'updated_at' => (int) $r['updated_at']];
   }

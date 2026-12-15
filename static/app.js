@@ -1116,7 +1116,7 @@ function spellcastingFirst(a, b) {
     if (ib === -1) return -1;
     return ia - ib;
   }
-  return a.localeCompare(b);
+  return RULES.compareNames(a, b);
 }
 
 /* ------------------------------------------------ 1. priorities */
@@ -1322,7 +1322,7 @@ function tabHeritage(p) {
   // weight \u2264 1. All free \u2014 they never touch the cost budget.
   const mountWeapons = DATA.tables.weapons
     .filter(w => w.Type !== "Melee" && w.Type !== "Thrown" && (+w.Weight || 0) <= 1)
-    .map(w => w.Weapon).sort();
+    .map(w => w.Weapon).sort(RULES.compareNames);
   const mountSelect = (get, set, limbs) => {
     const s = el("select", { onchange: e => { set(e.target.value); refresh(); } },
       el("option", { value: "" }, "Empty\u2026"),
@@ -1419,7 +1419,7 @@ function tabStats(p) {
   // in their own card under the grid. A style never takes a specialization, so
   // these rows have no Spec toggle.
   CHAR.martial_arts = CHAR.martial_arts || [];
-  const allStyles = [...new Set(DATA.tables.martial_arts.map(m => m.Style))].sort();
+  const allStyles = [...new Set(DATA.tables.martial_arts.map(m => m.Style))].sort(RULES.compareNames);
   const usedStyles = new Set(CHAR.martial_arts.map(m => m.style).filter(Boolean));
 
   const GROUP_LABELS = { close_combat: "Close Combat", ranged_combat: "Ranged Combat",
@@ -1525,12 +1525,12 @@ function tabStats(p) {
     // grouped skills clustered under a subtle group header, then the rest,
     // everything alphabetical
     const names = byPool[pool];
-    const groupsHere = [...new Set(names.map(n => DATA.skills[n].group).filter(Boolean))].sort();
+    const groupsHere = [...new Set(names.map(n => DATA.skills[n].group).filter(Boolean))].sort(RULES.compareNames);
     for (const g of groupsHere) {
       tbl.append(el("tr", { class: "skill-group-row" },
         el("td", { colspan: "4" }, GROUP_LABELS[g] || g,
           el("span", { class: "sub" }, "  \u2014 untrained roll best \u22122"))));
-      names.filter(n => DATA.skills[n].group === g).sort()
+      names.filter(n => DATA.skills[n].group === g).sort(RULES.compareNames)
         .forEach(n => tbl.append(skillRow(n, true)));
     }
     const ungrouped = names.filter(n => !DATA.skills[n].group).sort(spellcastingFirst);
@@ -1729,7 +1729,7 @@ function tabMagic(p) {
     const spellsBySchool = {};
     pool.forEach(s => (spellsBySchool[s.School || "Other"] ??= []).push(s));
     const spellGroups = Object.entries(spellsBySchool)
-      .sort(([a], [b]) => a.localeCompare(b))
+      .sort(([a], [b]) => RULES.compareNames(a, b))
       .map(([school, rows]) => ({
         label: school,
         items: rows.map(s => ({
@@ -1903,7 +1903,7 @@ function tabAugments(p) {
     (acc, r) => (((acc[r.Type || "Other"] ??= []).push(r)), acc), {});
   const orderedTypes = [
     ...GROUP_ORDER.filter(t => byType[t]),
-    ...Object.keys(byType).filter(t => !GROUP_ORDER.includes(t)).sort((a, b) => a.localeCompare(b)),
+    ...Object.keys(byType).filter(t => !GROUP_ORDER.includes(t)).sort(RULES.compareNames),
   ];
   // Synthetics have no living tissue to graft bioware onto, so the whole
   // Bioware category is banned outright for that heritage.
@@ -1954,7 +1954,7 @@ function tabAugments(p) {
   p.append(listEditor({
     items: CHAR.augments,
     sortBy: sortedAZ("augments")
-      ? (a, b) => String(a.name).localeCompare(String(b.name)) : null,
+      ? (a, b) => RULES.compareNames(a.name, b.name) : null,
     picker: categoryBrowser({ id: "augments", groups: augGroups,
       // A freshly-added Skillsoft only starts slotted if a free Chipjack is
       // still available — otherwise it lands unslotted rather than silently
@@ -1986,7 +1986,7 @@ function tabAugments(p) {
       if (it.name.startsWith("Skillsoft")) {
         target = el("select", { onchange: e => { it.target = e.target.value; scheduleRecalc(); } },
           el("option", { value: "" }, "Skill\u2026"),
-          ...Object.keys(DATA.skills).sort().map(x => el("option", {}, x)));
+          ...Object.keys(DATA.skills).sort(RULES.compareNames).map(x => el("option", {}, x)));
         target.value = it.target || "";
       }
       // Cybergun Installation (or its Reload Port variant): choose the mounted
@@ -2310,7 +2310,7 @@ function mountBrowserGroups(cap, freeZp, mounted, mult = 1) {
   for (const a of DATA.tables.augments) {
     if (cap.accepts(a)) (byType[a.Type] ??= []).push(a);
   }
-  return Object.entries(byType).sort(([a], [b]) => a.localeCompare(b))
+  return Object.entries(byType).sort(([a], [b]) => RULES.compareNames(a, b))
     .map(([type, rows]) => ({
       label: type,
       items: rows.map(a => {
@@ -3136,7 +3136,7 @@ function tabGear(p) {
   p.append(el("h2", {}, "Gear ", chip("cash")));
   const gearGroups = Object.entries(
     DATA.tables.misc_gear.reduce((acc, r) => (((acc[r.Class || "Other"] ??= []).push(r)), acc), {}))
-    .sort(([a], [b]) => a.localeCompare(b))
+    .sort(([a], [b]) => RULES.compareNames(a, b))
     .map(([cls, rows]) => ({
       label: cls,
       items: rows.map(r => ({ name: r.Item, cost: +r.Cost,

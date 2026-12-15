@@ -25,10 +25,12 @@ if ($method === 'GET') {
      FROM homebrew_subscriptions s
      JOIN homebrew_packs p ON p.id = s.pack_id AND p.is_public = 1
      JOIN users u ON u.id = p.user_id
-     WHERE s.user_id = ? ORDER BY u.display_name, p.name');
+     WHERE s.user_id = ?');
   $st->execute([$uid]);
+  $rows = $st->fetchAll();
+  sort_rows_by_name($rows, 'owner', 'name');
   $out = [];
-  foreach ($st->fetchAll() as $r) {
+  foreach ($rows as $r) {
     $out[] = ['id' => (int) $r['id'], 'name' => $r['name'], 'owner' => $r['owner'],
               'data' => json_decode($r['data'], true) ?: (object) [], 'updated_at' => (int) $r['updated_at']];
   }

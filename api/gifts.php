@@ -72,10 +72,11 @@ function approved_member_sql(): string {
 
 if ($method === 'GET') {
   if (isset($_GET['members'])) {
-    $st = db()->prepare('SELECT * FROM (' . approved_member_sql() . ') m WHERE m.id <> ? ORDER BY m.display_name');
+    $st = db()->prepare('SELECT * FROM (' . approved_member_sql() . ') m WHERE m.id <> ?');
     $st->execute([$uid]);
     $out = [];
     foreach ($st->fetchAll() as $r) $out[] = ['id' => (int) $r['id'], 'name' => member_name($r)];
+    sort_rows_by_name($out, 'name');
     json_out(['members' => $out]);
   }
   $in = db()->prepare(

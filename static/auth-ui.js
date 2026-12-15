@@ -188,8 +188,7 @@ async function renderSharedList() {
   const root = $("#shared");
   // Group the gallery by owner (then by character name within each owner).
   const chars = (await SYNC.listShared()).slice().sort((a, b) =>
-    (a.owner || "").localeCompare(b.owner || "")
-    || (a.name || "").localeCompare(b.name || ""));
+    RULES.compareNames(a.owner, b.owner) || RULES.compareNames(a.name, b.name));
   const back = el("button", { class: "btn ghost",
     onclick: () => { $("#shared").hidden = true; showActiveTab(); } }, "← Back");
   const card = el("div", { class: "auth-card admin-card" },

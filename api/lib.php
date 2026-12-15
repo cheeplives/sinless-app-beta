@@ -234,6 +234,29 @@ function session_login(int $userId): void {
   $_SESSION['csrf'] = bin2hex(random_bytes(32));
 }
 
+// --- list order --------------------------------------------------------------
+// Lists sorted by name skip a leading "the", "a" or "an" when comparing, the
+// same rule as RULES.compareNames in static/rules.js. Names are returned as
+// written; only the order changes.
+function name_sort_key(?string $name): string {
+  return trim((string) preg_replace('/^\s*(?:the|an?)\s+(?=\S)/iu', '', (string) $name));
+}
+function compare_names(?string $a, ?string $b): int {
+  return strnatcasecmp(name_sort_key($a), name_sort_key($b))
+    ?: strnatcasecmp((string) $a, (string) $b)
+    ?: strcmp((string) $a, (string) $b);
+}
+/** Sort rows in place by one or more fields, each compared with compare_names(). */
+function sort_rows_by_name(array &$rows, string ...$fields): void {
+  usort($rows, function ($x, $y) use ($fields) {
+    foreach ($fields as $f) {
+      $c = compare_names($x[$f] ?? '', $y[$f] ?? '');
+      if ($c !== 0) return $c;
+    }
+    return 0;
+  });
+}
+
 // --- JSON I/O --------------------------------------------------------------
 function json_out($data, int $status = 200): void {
   http_response_code($status);

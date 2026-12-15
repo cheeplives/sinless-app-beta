@@ -31,9 +31,11 @@ if ($method === 'GET') {
     $st = db()->prepare(
       'SELECT c.id, c.name, u.display_name AS owner, UNIX_TIMESTAMP(c.updated_at) AS updated_at
        FROM characters c JOIN users u ON u.id = c.user_id
-       WHERE c.is_public = 1 ORDER BY c.name');
+       WHERE c.is_public = 1');
     $st->execute();
-    json_out(['characters' => $st->fetchAll()]);
+    $rows = $st->fetchAll();
+    sort_rows_by_name($rows, 'name');
+    json_out(['characters' => $rows]);
   }
   // --- view one public character (full data) by global id, only if public ----
   if (isset($_GET['public_id'])) {
@@ -52,9 +54,11 @@ if ($method === 'GET') {
   if ($slug === '') {
     $st = db()->prepare(
       'SELECT slug, name, is_public, client_updated_at, UNIX_TIMESTAMP(updated_at) AS updated_at
-       FROM characters WHERE user_id = ? ORDER BY name');
+       FROM characters WHERE user_id = ?');
     $st->execute([$uid]);
-    json_out(['characters' => $st->fetchAll()]);
+    $rows = $st->fetchAll();
+    sort_rows_by_name($rows, 'name');
+    json_out(['characters' => $rows]);
   }
   // --- own single ------------------------------------------------------------
   if (!valid_slug($slug)) json_error(400, 'bad_slug');

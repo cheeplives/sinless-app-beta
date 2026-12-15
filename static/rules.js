@@ -36,7 +36,30 @@ const BUNDLE = (typeof DATA_BUNDLE !== "undefined")
  * default fill claim this build made it: "unknown" is a fact worth keeping,
  * and a confidently wrong version is worse than none when you are working out
  * why an old file behaves oddly. */
-const APP_VERSION = "395";
+const APP_VERSION = "396";
+
+// ============================================================== list order
+/* Every list the app sorts by name goes through these, so "The Hammer" files
+ * under H and "An Axe" under A. Only the order changes: names are shown as
+ * written. A leading "the", "a" or "an" (any case, followed by a space) is
+ * skipped when comparing; ties fall back to the whole name. Numbers inside a
+ * name compare as numbers ("Rating 2" before "Rating 10"). */
+const LEADING_ARTICLE = /^\s*(?:the|an?)\s+(?=\S)/i;
+function sortKey(name) {
+  return String(name ?? "").replace(LEADING_ARTICLE, "").trim();
+}
+const COMPARE_OPTS = { sensitivity: "base", numeric: true };
+function compareNames(a, b) {
+  return sortKey(a).localeCompare(sortKey(b), undefined, COMPARE_OPTS)
+    || String(a ?? "").localeCompare(String(b ?? ""), undefined, COMPARE_OPTS)
+    || (String(a ?? "") < String(b ?? "") ? -1 : String(a ?? "") > String(b ?? "") ? 1 : 0);
+}
+/* A sorted copy of a list of names, or of rows sorted by one field. */
+function sortNames(list, key) {
+  return [...list].sort(key
+    ? (x, y) => compareNames(x == null ? "" : x[key], y == null ? "" : y[key])
+    : compareNames);
+}
 
 // ============================================================== game constants
 // The numeric knobs the engine reads; grouped by chargen step below.
@@ -6909,6 +6932,7 @@ return {
   KIT_CATEGORIES, applyPlayAdvances,
   VEHICLE_CONDITIONS, VEHICLE_CONDITION_FACTORS, VEHICLE_CONDITION_EFFECTS,
   surchargeFor,
+  sortKey, compareNames, sortNames,
 };
 
 })();
