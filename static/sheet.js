@@ -6817,6 +6817,17 @@ function shOverview(body) {
   // that opened them — the list is the answer to the click, and pushing it under
   // the attribute boxes put it further from the thing you just pressed.
   const poolCard = el("div", { class: "card sh-card" }, kismetRow);
+  // The same switch the header pool tiles are, kept here beside the list it
+  // opens, so changing which pool's skills show doesn't mean scrolling back
+  // up to the header. Pressing the open one closes it, as the tiles do.
+  poolCard.append(el("div", { class: "sh-pool-switch", role: "group",
+      "aria-label": "Show a pool's skills" },
+    ...["Brawn", "Finesse", "Focus", "Resolve"].map(pool => el("button", {
+      class: `btn small sh-pool-switch-btn ${pool.toLowerCase()}`,
+      "aria-pressed": expandedPool === pool ? "true" : "false",
+      title: expandedPool === pool ? `Hide ${pool} skills` : `Show ${pool} skills`,
+      onclick: () => { expandedPool = expandedPool === pool ? null : pool; renderSheet(); },
+    }, pool))));
   if (expandedPool) poolCard.append(poolSkillList(expandedPool));
   poolCard.append(el("h4", { class: "sh-h4" }, "Attributes"), attrsRow);
 
@@ -6993,8 +7004,8 @@ function shOverview(body) {
   // it is doing for you is the same question as what else is running, and
   // leaving it to the flow parked it in whichever column had a gap.
   body.append(el("div", { class: "sh-ov-grid" },
-    ...[poolCard, running, stationCard, actions, cond,
-        infCard, maCard].filter(Boolean)));
+    ...[poolCard, maCard, running, stationCard, actions, cond,
+        infCard].filter(Boolean)));
 
   /* The Heritage Traits card used to sit here, on the grounds that a Bat's
    * Echolocation shouldn't be buried on the Notes tab. It isn't buried any
@@ -7640,7 +7651,8 @@ function shOverview(body) {
           cards.append(twinFireBar(twinHands[i - 1], twinHands[i]));
       }
       loadout.append(cards);
-      loadout.append(concealCallout());
+      // Conceal is in the card's header line (concealSummary), so the callout
+      // that used to sit here would only repeat it.
 
       // Carried but not in a hand right now: listed in the Packed column,
       // where the hand <select> above picks it up from.
