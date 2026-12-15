@@ -36,7 +36,7 @@ const BUNDLE = (typeof DATA_BUNDLE !== "undefined")
  * default fill claim this build made it: "unknown" is a fact worth keeping,
  * and a confidently wrong version is worse than none when you are working out
  * why an old file behaves oddly. */
-const APP_VERSION = "396";
+const APP_VERSION = "397";
 
 // ============================================================== list order
 /* Every list the app sorts by name goes through these, so "The Hammer" files
@@ -1090,6 +1090,11 @@ function defaultCharacter() {
       // Actions spent so far this round, keyed "simple" or an exploit kind
       // ("Melee", "Rigging", …). Cleared by New Round alongside the pools.
       actions_used: {},
+      // In a fight or not. Out of combat a roll uses its dice and leaves the
+      // pool full, so the only time pools, MCP dice and the loadout's action
+      // costs drain is round by round in combat. Rolling initiative turns it
+      // on; turning it off is a New round.
+      in_combat: false,
       effects: [],
       modifiers: [],
       notes: "",
