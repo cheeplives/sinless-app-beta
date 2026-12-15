@@ -9184,7 +9184,7 @@ function calendarEntryRow(entry, undoable, ro) {
    you type" rule. */
 function missionNoteBox(line, holder) {
   const johnson = el("input", { type: "text", class: "sh-cal-mission-johnson",
-    placeholder: "Johnson who hired you", "aria-label": `${line} Johnson`,
+    placeholder: "Johnson", "aria-label": `${line} Johnson`,
     oninput: e => { holder.johnson = e.target.value; } });
   johnson.value = holder.johnson || "";
   const ta = el("textarea", { class: "sh-cal-mission-note", rows: "2",
