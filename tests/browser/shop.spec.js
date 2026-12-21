@@ -163,3 +163,57 @@ test("a spell's +1 Force asks for a price adjustment, and the ledger says so", a
   await expect(dlg.locator("input[type=number]")).toHaveValue("0");
   expectNoErrors(errors);
 });
+
+/* The Buy button and Zoetic Potential. Spells cost cash, so neither ZR nor the
+ * ZP left limits them; only a basket that spends ZP can be refused for it. */
+function casterWith(plates, type = "Mage") {
+  const c = fixture("kitchen-sink-final");
+  c.house_rules.zr = "houserule";            // cyber ZR comes straight off ZP
+  c.magic.chosen_type = type;
+  if (type === "Archmage") c.priorities.magic = 4;
+  c.magic.amp_powers = [];
+  c.augments = plates.map(n => ({ name: `Dermal Plating ${n}`, grade: "standard" }));
+  for (const k of ["weapons", "armor", "decks", "programs", "rigs", "drones", "vehicles", "gear"]) c[k] = [];
+  c.play.cash = 100000;
+  return c;
+}
+async function openMagicBasket(page) {
+  await domClick(page.locator(".sh-tabs button", { hasText: /magic/i }));
+  await domClick(page.locator(".sh-shop-open").first());
+  await expect(page.locator(".mount-modal")).toBeVisible();
+}
+for (const [label, plates, expected] of [
+  ["1 ZR carried", [1], { zr_total: 1, zp_remaining: 5 }],
+  ["1 ZP remaining", [3, 3, 1], { zr_total: 5, zp_remaining: 1 }],
+  ["negative ZP", [3, 3, 3, 3], { zr_total: 8, zp_remaining: -2 }],
+]) {
+  test(`a Force 6 spell can be bought with ${label}`, async ({ page }) => {
+    const errors = watchErrors(page);
+    await openWith(page, [casterWith(plates)]);
+    expect(await page.evaluate(() => CALC.zoetics)).toMatchObject(expected);
+    await openMagicBasket(page);
+    await addToBasket(page, "Disguise Astral Aura");
+    const learn = page.locator(".mount-modal").last();
+    await learn.locator("select").selectOption("6");
+    await domClick(learn.getByRole("button", { name: "Add to basket" }));
+    await page.locator(".sh-shop-buttons .btn-add").click();
+    await expect.poll(() => page.evaluate(() => CHAR.play.purchases.spells))
+      .toContainEqual({ name: "Disguise Astral Aura", force: 6 });
+    expectNoErrors(errors);
+  });
+}
+
+test("a basket that overspends ZP is refused when Buy is pressed, and kept", async ({ page }) => {
+  const errors = watchErrors(page);
+  await openWith(page, [casterWith([3, 3, 3, 3], "Archmage")]);
+  await openMagicBasket(page);
+  await domClick(page.locator(".sh-shop-pill", { hasText: "Amp Powers" }));
+  await addToBasket(page, "Suspended Animation");
+  const said = [];
+  page.on("dialog", d => { said.push(d.message()); d.accept(); });
+  await page.locator(".sh-shop-buttons .btn-add").click();
+  await expect.poll(() => said).toEqual([expect.stringContaining("ZP cannot go negative")]);
+  await expect(page.locator(".sh-shop-line")).toHaveCount(1);
+  expect(await page.evaluate(() => CHAR.play.purchases.amp_powers)).toEqual([]);
+  expectNoErrors(errors);
+});

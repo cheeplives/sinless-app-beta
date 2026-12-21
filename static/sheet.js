@@ -11671,7 +11671,7 @@ function buyDialog({ title, sub, fields, priceOf, spent = 0, confirmLabel }) {
  *   note       optional line under the pills
  *
  * ZP is the one currency that cannot go negative -- an amp power that overdrew
- * it would switch every power off -- so a ZP overdraw BLOCKS Approve. Cash
+ * it would switch every power off -- so approve() refuses a ZP overdraw. Cash
  * overdraw does not: going into the red is the player's call everywhere else in
  * play, and it stays theirs here.
  */
@@ -11877,10 +11877,18 @@ function openShop({ title, sub, sections }) {
   const figures = el("div", {});
   const listNote = el("span", { class: "sub" });
   let buyBtn = null;
+  // Why this basket can't be paid for in ZP, or "" when it can. A basket that
+  // costs no ZP is never refused, even for a character already below zero.
+  const zpRefusal = t => {
+    const zpLeft = (CALC.zoetics || {}).zp_remaining || 0;
+    return t.zp > 0 && t.zp > zpLeft
+      ? `This basket spends ${t.zp} ZP and you have ${zpLeft}. ZP cannot go negative, so it cannot be bought.`
+      : "";
+  };
   const refreshFigures = () => {
     const t = cartTotal();
     const zpLeft = (CALC.zoetics || {}).zp_remaining || 0;
-    const zpOver = t.zp > zpLeft;
+    const refusal = zpRefusal(t);
     const over = t.cash - CHAR.play.cash;
     const listTotal = cart.reduce((sum, l) => sum + l.list * l.qty, 0);
     listNote.textContent = t.cash !== listTotal
@@ -11899,12 +11907,10 @@ function openShop({ title, sub, sections }) {
       // to say, and in Classic ZR it is not simply remaining-minus-spent (taking
       // a first amp power also brings carried ZR against ZP). The shelf that
       // knows that rule warns about it from its own warnings() hook.
-      t.zp ? el("div", { class: "sub", style: zpOver ? "color:var(--bad)" : "" },
-        zpOver
-          ? `Only ${zpLeft} ZP remains — ZP cannot go negative, so this basket cannot be approved.`
-          : `${zpLeft} ZP remaining; this basket spends ${t.zp}.`) : null);
+      t.zp ? el("div", { class: "sub", style: refusal ? "color:var(--bad)" : "" },
+        refusal || `${zpLeft} ZP remaining; this basket spends ${t.zp}.`) : null);
     if (buyBtn) {
-      buyBtn.disabled = !(t.n && !zpOver);
+      buyBtn.disabled = !t.n;   // an overspend is refused in approve(), with the reason
       buyBtn.textContent = !t.n ? "Approve" : over > 0 ? "Buy anyway"
         : "Buy " + t.n + " item" + (t.n === 1 ? "" : "s");
     }
@@ -11954,6 +11960,8 @@ function openShop({ title, sub, sections }) {
    * recalc cannot pay for the same basket twice. */
   const approve = async () => {
     if (!cart.length || approving) return;
+    const refusal = zpRefusal(cartTotal());
+    if (refusal) { alert(refusal); return; }
     approving = true;
     const lines = cart.splice(0, cart.length);
     closeShop();
